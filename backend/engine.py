@@ -4242,19 +4242,41 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
     title_for_report = norm["title"] or DEFAULT_TITLE
     dialogue_share = share_map["dialogue"]
     language_pass = sum(1 for check in enabled_language_checks if check["status"] == "pass")
+    language_warn = sum(1 for check in enabled_language_checks if check["status"] == "warn")
+    language_fail = sum(1 for check in enabled_language_checks if check["status"] == "fail")
     language_total = len(enabled_language_checks)
-    if errors:
-        tail = f"共发现 {len(errors)} 项未通过，请优先处理「{errors[0]['title']}」。"
-    elif warnings:
+    if language_total:
+        language_parts = [f"{language_pass} 项通过"]
+        if language_warn:
+            language_parts.append(f"{language_warn} 项提醒")
+        if language_fail:
+            language_parts.append(f"{language_fail} 项未通过")
+        language_text = f"语言校验 {language_total} 项中 " + "、".join(language_parts)
+    else:
+        language_text = "语言校验未启用"
+    # 口径统一（ENG-06）：“问题”指 issues（按严重级分错误/提醒/提示），“检查项”指
+    # shares / characters / ruleChecks / languageChecks 的 pass / warn / fail，“语言校验”是其中一类。
+    issue_error_count = len(errors)
+    issue_warning_count = len(warnings)
+    issue_info_count = sum(1 for item in issues if item.get("severity") == "info")
+    problem_parts: list[str] = []
+    if issue_error_count:
+        problem_parts.append(f"{issue_error_count} 项错误")
+    if issue_warning_count:
+        problem_parts.append(f"{issue_warning_count} 项提醒")
+    if issue_info_count:
+        problem_parts.append(f"{issue_info_count} 项提示")
+    problem_text = "、".join(problem_parts)
+    if issues:
+        priority_title = (errors or warnings or issues)[0]["title"]
         tail = (
-            f"对白占比 {dialogue_share['actual']}%（目标 {dialogue_share['target']}%），角色与规则整体到位，"
-            f"语言校验 {language_pass}/{language_total} 项通过，"
-            f"另有 {len(warnings)} 项提醒待打磨（如「{warnings[0]['title']}」）。"
+            f"共发现 {problem_text}（共 {len(issues)} 项问题）；{language_text}。"
+            f"请优先处理「{priority_title}」。"
         )
     else:
         tail = (
             f"对白占比 {dialogue_share['actual']}%（目标 {dialogue_share['target']}%），"
-            f"各项占比、角色、对白规则与语言校验（{language_pass}/{language_total}）均通过，可直接进入精修。"
+            f"各项占比、角色与对白规则均已通过；{language_text}。可直接进入精修。"
         )
     summary = f"《{title_for_report}》审校得分 {score} 分，评定为「{verdict_label}」。" + tail
 
@@ -4274,11 +4296,39 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             f"对白占比 {dialogue_share['actual']}%，与目标 {dialogue_share['target']}% {match_word}；"
             f"全文 {len(dialogue_lines)} 句对白，以对话推进情节，节奏明快。"
         )
-    if characters_out and all(c["status"] == "pass" for c in characters_out):
+    # strengths 只陈述有数据支持的正向结论（ENG-07）：
+    # - “说话人清晰”仅在 0 句未归属且 name_tag / attach_action / attach_adjective 全部 pass 时出现；
+    # - 有未归属或有规则提醒时，只给“多数已归属”的量化表述；
+    # - “规范归属 / 人物在场感强”同样只在全部对白达标时出现。
+    attribution_checks = [
+        check
+        for check in rule_checks
+        if isinstance(check, dict)
+        and check.get("key") in ("name_tag", "attach_action", "attach_adjective")
+    ]
+    attribution_all_pass = bool(attribution_checks) and all(
+        check.get("status") == "pass" for check in attribution_checks
+    )
+    speaker_unknown = sum(
+        1 for line in dialogue_lines if not str(line.get("speaker") or "").strip()
+    )
+    characters_all_pass = bool(characters_out) and all(
+        c["status"] == "pass" for c in characters_out
+    )
+    if characters_all_pass:
         detail = "、".join(f"{c['name']} {c['dialogueCount']} 句" for c in characters_out)
-        strengths.append(
-            f"角色 {'、'.join(c['name'] for c in characters_out)} 均出场并承担对白（{detail}），说话人清晰。"
-        )
+        names_text = "、".join(c["name"] for c in characters_out)
+        if dialogue_lines and speaker_unknown == 0 and attribution_all_pass:
+            strengths.append(
+                f"角色 {names_text} 均出场并承担对白（{detail}），{len(dialogue_lines)} 句对白说话人清晰。"
+            )
+        elif dialogue_lines:
+            known = len(dialogue_lines) - speaker_unknown
+            strengths.append(
+                f"角色 {names_text} 均出场并承担对白（{detail}）；"
+                f"{len(dialogue_lines)} 句对白中 {known} 句说话人已归属"
+                + (f"，{speaker_unknown} 句待补齐。" if speaker_unknown else "。")
+            )
     attach_all = 0
     if dialogue_lines:
         attach_all = sum(
@@ -4286,9 +4336,15 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             for line in dialogue_lines
             if name_ok(line) and line.get("attributionAction") and line.get("attributionAdjective")
         )
-        if attach_all > 0 and attach_all >= 0.6 * len(dialogue_lines):
+        if attach_all == len(dialogue_lines) and attribution_all_pass:
             strengths.append(
-                f"{len(dialogue_lines)} 句对白中 {attach_all} 句完成「角色名 + 动作 + 形容词」的规范归属，人物在场感强。"
+                f"{len(dialogue_lines)} 句对白全部完成「角色名 + 动作 + 形容词」的规范归属，人物在场感强。"
+            )
+        elif attach_all > 0 and attach_all >= 0.6 * len(dialogue_lines):
+            attach_ratio = round(attach_all * 100 / len(dialogue_lines))
+            strengths.append(
+                f"{len(dialogue_lines)} 句对白中 {attach_all} 句（{attach_ratio}%）同时具备「角色名 + 动作 + 形容词」归属，"
+                f"多数对白已具名。"
             )
     top_words: list[str] = []
     for category in CATEGORY_KEYS:
@@ -4311,7 +4367,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             f"语言面貌稳定：7 库词频分布、用词复用、欧化句式、角色与场景倾向、句式多样性共 {language_total} 项校验全部通过。"
         )
     if len(strengths) < 4 and top_words:
-        strengths.append(f"高频叙事词：{'、'.join(top_words[:4])}，用词贴合人物与场景。")
+        strengths.append(f"高频叙事词：{'、'.join(top_words[:4])}（各库命中次数最高）。")
     if len(strengths) < 2:
         strengths.append(f"全文 {total_chars} 字、{len(paragraphs)} 段，结构完整，具备可审校的叙事体量。")
     if len(strengths) < 2:
@@ -4338,9 +4394,12 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
     suggestions = suggestions[:5]
 
     # ---- 报告主体 -------------------------------------------------------------
+    created = created_at or _now_iso()
     report: dict[str, Any] = {
         "id": report_id or f"rep_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}",
-        "createdAt": created_at or _now_iso(),
+        "createdAt": created,
+        "engineVersion": ENGINE_VERSION,
+        "generatedAt": created,
         "projectTitle": title_for_report,
         "chapterLabel": norm["chapterLabel"],
         "articleSnapshot": article,
@@ -4352,6 +4411,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
         "paragraphCount": len(paragraphs),
         "stats": stats,
         "shares": shares_out,
+        "hitWordChars": hit_word_chars,
         "characters": characters_out,
         "ruleChecks": rule_checks,
         "languageChecks": language_checks,
