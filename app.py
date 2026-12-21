@@ -6,7 +6,7 @@
 
     python app.py                     # 自动选端口、启动服务、用 Edge 应用窗口打开
     python app.py --no-window         # 只启动本地服务（自动化 / 测试）
-    python app.py --port 8787 --data-dir .\zhangfa-data
+    python app.py --port 8787 --data-dir .\\zhangfa-data
     python app.py --version
 
 行为：
@@ -89,9 +89,26 @@ def _resource_base() -> Path:
     return _HERE
 
 
+def _clean_data_dir_arg(value: Optional[str]) -> Optional[str]:
+    """DATA-08：清洗 --data-dir / ZHANGFA_DATA_DIR；空串、纯空白或只含引号 → None。
+
+    纯空白绝不能被当成“当前工作目录”：
+    - 命令行显式传 ``--data-dir "   "`` 时由 ``main`` 报参数错误（退出码 2），不做任何目录创建；
+    - 环境变量为空白时视同未设置，回落默认数据目录。
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        text = text[1:-1]
+    text = text.strip()
+    return text or None
+
+
 def _resolve_data_dir(cli_value: Optional[str]) -> Path:
-    if cli_value:
-        return Path(os.path.expandvars(os.path.expanduser(cli_value.strip().strip('"')))).resolve()
+    explicit = _clean_data_dir_arg(cli_value)
+    if explicit:
+        return Path(os.path.expandvars(os.path.expanduser(explicit))).resolve()
     return default_data_dir()
 
 
@@ -117,13 +134,13 @@ def _data_dir_candidates(cli_value: Optional[str]) -> list[Path]:
     未指定时优先 %LOCALAPPDATA%\\Zhangfa，若当前进程无权写入（受限令牌、ACL、
     安全软件拦截等），依次回退到 exe 同目录、文档、用户主目录与临时目录。
     """
-    explicit = cli_value
+    explicit = _clean_data_dir_arg(cli_value)
     if not explicit:
-        env = (os.environ.get("ZHANGFA_DATA_DIR") or "").strip()
+        env = _clean_data_dir_arg(os.environ.get("ZHANGFA_DATA_DIR"))
         if env:
             explicit = env
     if explicit:
-        return [Path(os.path.expandvars(os.path.expanduser(explicit.strip().strip('"')))).resolve()]
+        return [Path(os.path.expandvars(os.path.expanduser(explicit))).resolve()]
 
     candidates: list[Path] = []
 
@@ -677,6 +694,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     if not (0 <= args.port <= 65535):
         parser.error("--port 必须在 0–65535 之间")
+    if args.data_dir is not None and _clean_data_dir_arg(args.data_dir) is None:
+        # DATA-08：纯空白/空串的 --data-dir 绝不能被解析成当前工作目录。
+        parser.error("--data-dir 不能为空或仅包含空白字符；请提供有效目录，或省略该参数使用默认数据目录")
 
     try:
         data_dir, fallback_errors = _prepare_data_dir(args.data_dir)

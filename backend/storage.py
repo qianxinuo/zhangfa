@@ -230,6 +230,18 @@ class ProjectFieldError(ValidationError):
     status = 422
 
 
+class LexiconIdConflictError(ValidationError):
+    """词库词条 ``id`` 重复 → 422（DATA-07）。
+
+    ``id`` 是词条的身份标识（也是前端列表 key），必须唯一；PUT /api/lexicon 提交重复
+    id 时拒绝且不写盘。旧 state 中已存在的重复 id 由 ``_normalize_lexicon_ids`` 在载入
+    时确定性重新分配，不丢词条。
+    """
+
+    status = 422
+    code = "duplicate_lexicon_id"
+
+
 class NotFoundError(StorageError):
     """资源不存在 → 404。"""
 
@@ -318,7 +330,12 @@ def _unique_id(prefix: str, used: set) -> str:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """有限数值（含整数）；拒绝 bool、NaN、±Infinity。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return True
 
 
 def _coerce_bool(value: Any, label: str) -> bool:
@@ -330,7 +347,15 @@ def _coerce_bool(value: Any, label: str) -> bool:
 def _coerce_percent(value: Any, label: str) -> Any:
     if not _is_number(value):
         raise ValidationError(f"{label} 必须为 0–100 的数字")
-    number = float(value)
+    if isinstance(value, int):
+        # 整数先做范围判断，避免 float(10**400) 抛 OverflowError → 500。
+        if value < 0 or value > 100:
+            raise ValidationError(f"{label} 必须在 0–100 之间")
+        return int(value)
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValidationError(f"{label} 必须为 0–100 的数字") from exc
     if not math.isfinite(number):
         raise ValidationError(f"{label} 必须为 0–100 的数字")
     if number < 0 or number > 100:
@@ -771,6 +796,7 @@ def validate_lexicon(entries: Any) -> list[dict]:
 
     result: list[dict] = []
     seen_pairs: set = set()
+    seen_ids: dict[str, int] = {}
     for index, raw in enumerate(entries):
         where = f"第 {index + 1} 条词条"
         if not isinstance(raw, dict):
@@ -789,6 +815,13 @@ def validate_lexicon(entries: Any) -> list[dict]:
         entry_id = entry_id.strip()
         if len(entry_id) > 120:
             raise ValidationError(f"{where}的「id」不能超过 120 个字符")
+        if entry_id in seen_ids:
+            # DATA-07：id 是词条身份标识（前端列表 key），必须唯一；重复 → 422 且不写盘。
+            raise LexiconIdConflictError(
+                f"词库中存在重复的词条 id：「{entry_id}」（第 {seen_ids[entry_id]} 条与第 {index + 1} 条）；"
+                "每条词条的 id 必须唯一"
+            )
+        seen_ids[entry_id] = index + 1
 
         raw_word = raw.get("word")
         if not isinstance(raw_word, str) or not raw_word.strip():
@@ -1287,6 +1320,113 @@ def _migrate_lexicon_to_v3(lexicon: Any, seed_entries: list[dict]) -> list[dict]
 # ---------------------------------------------------------------------------
 
 
+MAX_SAFE_JSON_INT = 2**53 - 1
+
+
+def _normalize_report_score(value: Any) -> int:
+    """把报告分数规范为 0–100 的整数；NaN / ±Infinity / 溢出 / 非数值 → 0。"""
+    if not _is_number(value):
+        return 0
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if not math.isfinite(number):
+        return 0
+    try:
+        score = int(round(number))
+    except (OverflowError, ValueError):
+        return 0
+    return max(0, min(100, score))
+
+
+def _normalize_report_word_count(value: Any) -> int:
+    """把报告字数规范为非负整数并夹到安全上限；NaN / ±Infinity / 溢出 → 0。"""
+    if not _is_number(value):
+        return 0
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if not math.isfinite(number):
+        return 0
+    if number <= 0:
+        return 0
+    if number >= MAX_REPORT_WORD_COUNT:
+        return MAX_REPORT_WORD_COUNT
+    try:
+        return int(number)
+    except (OverflowError, ValueError):
+        return 0
+
+
+def _json_safe(value: Any, repaired: Optional[list] = None) -> Any:
+    """递归生成 JSON 安全副本：非有限 float → None，超出 JS 安全范围的整数 → 夹紧，未知类型 → str。
+
+    传入 ``repaired`` 列表时，会记录发生修复的项（用于判断是否需要备份/落盘）。
+    """
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return value
+        if repaired is not None:
+            repaired.append("non-finite")
+        return None
+    if isinstance(value, int):
+        if -MAX_SAFE_JSON_INT <= value <= MAX_SAFE_JSON_INT:
+            return int(value)
+        if repaired is not None:
+            repaired.append("integer-overflow")
+        return max(-MAX_SAFE_JSON_INT, min(MAX_SAFE_JSON_INT, value))
+    if isinstance(value, dict):
+        result: dict = {}
+        for key, item in value.items():
+            safe_key = key if isinstance(key, str) else str(key)
+            result[safe_key] = _json_safe(item, repaired)
+        return result
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item, repaired) for item in value]
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat(timespec="seconds")
+    if repaired is not None:
+        repaired.append(f"unsupported:{type(value).__name__}")
+    return str(value)
+
+
+def _sanitize_loaded_report(report: dict) -> tuple[dict, bool]:
+    """修复从 state.json 读出的单条报告：顶层数值/结构规范化 + 递归去除非有限数。
+
+    返回 ``(修复后的报告, 是否有改动)``。报告 id 合法性由调用方判定。
+    """
+    repaired: list = []
+    clean = _json_safe(report, repaired)
+    changed = bool(repaired)
+
+    score = _normalize_report_score(clean.get("score"))
+    if clean.get("score") != score or not isinstance(clean.get("score"), int) or isinstance(clean.get("score"), bool):
+        changed = True
+    clean["score"] = score
+
+    word_count = _normalize_report_word_count(clean.get("wordCount"))
+    if clean.get("wordCount") != word_count or not isinstance(clean.get("wordCount"), int) or isinstance(clean.get("wordCount"), bool):
+        changed = True
+    clean["wordCount"] = word_count
+
+    if not isinstance(clean.get("issues"), list):
+        clean["issues"] = []
+        changed = True
+    if not isinstance(clean.get("projectTitle"), str):
+        clean["projectTitle"] = ""
+        changed = True
+    if not isinstance(clean.get("createdAt"), str):
+        clean["createdAt"] = ""
+        changed = True
+    return clean, changed
+
+
 def summarize_report(report: Any) -> dict:
     """把完整 Report 压缩为列表页使用的 ReportSummary。"""
     if not isinstance(report, dict):
@@ -1304,12 +1444,7 @@ def summarize_report(report: Any) -> dict:
     if not isinstance(created_at, str):
         created_at = ""
 
-    score_raw = report.get("score", 0)
-    try:
-        score = int(round(float(score_raw)))
-    except (TypeError, ValueError):
-        score = 0
-    score = max(0, min(100, score))
+    score = _normalize_report_score(report.get("score", 0))
 
     verdict = report.get("verdict")
     if not isinstance(verdict, str) or not verdict:
@@ -1318,10 +1453,7 @@ def summarize_report(report: Any) -> dict:
     if not isinstance(verdict_label, str) or not verdict_label:
         verdict_label = ""
 
-    word_count = report.get("wordCount", 0)
-    if not _is_number(word_count):
-        word_count = 0
-    word_count = int(word_count)
+    word_count = _normalize_report_word_count(report.get("wordCount", 0))
 
     issues = report.get("issues")
     issue_count = len(issues) if isinstance(issues, list) else 0
@@ -1401,12 +1533,9 @@ def _finalize_report(report: Any, project: dict, used_ids: set) -> dict:
     if not isinstance(report.get("aiPrompt"), str):
         report["aiPrompt"] = ""
 
-    score_raw = report.get("score", 0)
-    try:
-        score = int(round(float(score_raw)))
-    except (TypeError, ValueError):
-        score = 0
-    report["score"] = max(0, min(100, score))
+    # DATA-03：引擎结果落盘前统一做 JSON 安全化（非有限数 → None、溢出整数夹紧），
+    # 顶层 score/wordCount 规范为有限整数；这样 _save_state(allow_nan=False) 与导出都不会被脏数据打爆。
+    report, _ = _sanitize_loaded_report(report)
     return report
 
 
@@ -1939,12 +2068,17 @@ class Storage:
                     markdown = engine.build_markdown(report)
                 content = markdown if markdown.endswith("\n") else markdown + "\n"
             else:
-                content = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+                # DATA-03：导出必须是严格 JSON（不允许 Infinity / NaN），也不得因脏数据 500。
+                try:
+                    content = json.dumps(_json_safe(report), ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+                except (TypeError, ValueError) as exc:
+                    raise StorageError("报告包含无法导出的数据，请重新审校后再导出") from exc
 
             try:
                 self.exports_dir.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
-                raise StorageError(f"无法创建导出目录：{exc}") from exc
+                logger.error("创建导出目录失败：%s", exc)
+                raise StorageError("无法创建导出目录：请检查数据目录写入权限") from exc
 
             title = report.get("projectTitle")
             if not isinstance(title, str) or not title.strip():
@@ -1964,7 +2098,8 @@ class Storage:
                 with open(path, "x", encoding="utf-8", newline="\n") as fh:
                     fh.write(content)
             except OSError as exc:
-                raise StorageError(f"写入导出文件失败：{exc}") from exc
+                logger.error("写入导出文件失败：%s", exc)
+                raise StorageError("写入导出文件失败：请检查磁盘空间与写入权限") from exc
             return {"path": str(path), "filename": path.name}
 
 
