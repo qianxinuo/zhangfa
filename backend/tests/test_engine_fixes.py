@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""G3 固定语料：ENG-01..ENG-08 修复回归（引擎 / 词库 v4.1.0）。
+"""G3 固定语料：ENG-01..ENG-08 修复回归（引擎 4.2.0 / 词库 v4.2.0）。
 
 - ENG-01 说话人归属：审计 B-01 的 4 类错例 + 已命名正例；
 - ENG-02/04 欧化：审计 11 条确定性误报清零、真欧化正例仍检出、
@@ -174,11 +174,11 @@ class StatsConsistencyMixin:
 
 
 class VersionAndSceneLexiconTests(StatsConsistencyMixin, unittest.TestCase):
-    """ENG-03 + 版本：引擎 / 词库 4.1.0、场景库清退、demo 场景误报消失。"""
+    """ENG-03 + 版本：引擎 4.2.0 / 词库 4.2.0、场景库清退、demo 场景误报消失。"""
 
     def test_engine_and_lexicon_versions_bumped(self):
         self.assertEqual(engine.ENGINE_VERSION, "4.2.0")
-        self.assertEqual(lexicon_seed.DEFAULT_LEXICON_VERSION, "4.1.0")
+        self.assertEqual(lexicon_seed.DEFAULT_LEXICON_VERSION, "4.2.0")
         demo = _demo()
         self.assertEqual(demo["engineVersion"], "4.2.0")
         self.assertEqual(demo["meta"]["version"], "4.2.0")
@@ -189,19 +189,19 @@ class VersionAndSceneLexiconTests(StatsConsistencyMixin, unittest.TestCase):
         self.assertEqual(len(retired), 62)
         self.assertTrue({"这么", "怎么", "这样", "什么", "我们"} <= retired)
         entries = _lexicon()
-        self.assertEqual(len(entries), 2378)
+        self.assertEqual(len(entries), 2553)
         self.assertEqual(
             Counter(e["wordClass"] for e in entries),
-            {"动词": 951, "形容词": 719, "名词": 572, "副词": 51, "拟声词": 38, "量词": 27, "介词/方位词": 20},
+            {"动词": 1041, "形容词": 743, "名词": 627, "副词": 51, "拟声词": 44, "量词": 27, "介词/方位词": 20},
         )
         # 被清退的场景词不再出现；全库不再有「代词」词性（32 个代词全部清退）
         self.assertEqual({e["word"] for e in entries} & retired, set())
         self.assertNotIn("代词", {e["wordClass"] for e in entries})
         scene = [e for e in entries if e["category"] == "scene"]
-        self.assertEqual(len(scene), 431)
+        self.assertEqual(len(scene), 460)
         self.assertEqual(
             Counter(e["wordClass"] for e in scene),
-            {"名词": 231, "形容词": 101, "拟声词": 38, "量词": 27, "介词/方位词": 20, "副词": 10, "动词": 4},
+            {"名词": 254, "形容词": 101, "拟声词": 44, "量词": 27, "介词/方位词": 20, "副词": 10, "动词": 4},
         )
         # 只清退「明显虚词/介词」：仍保留 20 个有场景描写功能的方位词
         scene_words = {e["word"] for e in scene}

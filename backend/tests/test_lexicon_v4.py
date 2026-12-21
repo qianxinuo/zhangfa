@@ -1,4 +1,7 @@
-"""章法 v4 / v4.1 内置词库种子验收测试（V4_CONTRACT.md §2.3；v4.1 = ENG-03 场景库清理）。
+"""章法 v4 / v4.1 内置词库种子冻结验收测试（V4_CONTRACT.md §2.3；v4.1 = ENG-03 场景库清理）。
+
+本文件只验收 v4.1 冻结段（前 2378 条）；v4.2 常用叙事词增补段及其哈希由
+``test_lexicon_v42.py`` 验收，确保本次新增不改动任何旧词/旧 ID/旧排序。
 
 v4 在 v3（1972 条）基础上，从 28 篇原创语料人工筛选并逐条标注 432 条新词。
 **v4.1（ENG-03）清退场景库 62 个代词/介词类虚词**：旧 1972 段原位替换 36 条场景词
@@ -203,7 +206,9 @@ def _load_corpus():
 class _V4SeedCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.entries = seed.build_lexicon()
+        cls.all_entries = seed.build_lexicon()
+        # 冻结范围：v4.1 基线 2378 条；v4.2 追加段不参与本文件的 v4 精确口径。
+        cls.entries = cls.all_entries[:V4_TOTAL]
         cls.v3_entries = cls.entries[:V3_BASELINE_TOTAL]
         cls.new_entries = cls.entries[V3_BASELINE_TOTAL:]
         cls.by_cat_new = {
@@ -216,7 +221,7 @@ class _V4SeedCase(unittest.TestCase):
 
 class TestV4Metadata(_V4SeedCase):
     def test_version_total_and_new_volume(self) -> None:
-        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.1.0")
+        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.2.0")
         self.assertEqual(len(self.entries), V4_TOTAL)
         self.assertEqual(len(self.v3_entries), V3_BASELINE_TOTAL)
         self.assertEqual(len(self.new_entries), V4_NEW_TOTAL)
@@ -230,11 +235,13 @@ class TestV4Metadata(_V4SeedCase):
     def test_lexicon_counts_sync(self) -> None:
         counts = seed.lexicon_counts()
         self.assertEqual(tuple(counts.keys()), CATEGORY_ORDER)
-        self.assertEqual(dict(counts), V4_COUNTS)
         self.assertEqual(dict(Counter(e["category"] for e in self.entries)), V4_COUNTS)
+        self.assertEqual(dict(counts), dict(Counter(e["category"] for e in seed.build_lexicon())),
+                         "lexicon_counts() 必须与当前 seed 全量同步")
+        frozen_counts = dict(Counter(e["category"] for e in self.entries))
         for cat in CATEGORY_ORDER:
             self.assertEqual(len(self.by_cat_new[cat]), V4_NEW_COUNTS[cat], f"{cat} 新增数不符")
-            self.assertEqual(counts[cat] - V3_OLD_COUNTS[cat], V4_NEW_COUNTS[cat])
+            self.assertEqual(frozen_counts[cat] - V3_OLD_COUNTS[cat], V4_NEW_COUNTS[cat])
 
     def test_scene_cleanup_baseline_is_locked(self) -> None:
         """v4.1（ENG-03）：旧 1972 段仅 36 条场景词原位替换；哈希锁定 v4.1 基线。
@@ -488,11 +495,11 @@ class TestV4DeterminismAndStorage(_V4SeedCase):
         first = seed.build_lexicon()
         second = seed.build_lexicon()
         self.assertEqual(first, second, "两次 build_lexicon 结果必须一致")
-        self.assertEqual(first, self.entries)
-        self.assertEqual(_canonical_sha256(first), V4_FULL_SHA256,
-                         "v4 全量词库规范化哈希不符（seed 被改动？）")
+        self.assertEqual(first[:V4_TOTAL], self.entries)
+        self.assertEqual(_canonical_sha256(first[:V4_TOTAL]), V4_FULL_SHA256,
+                         "v4.1 冻结段规范化哈希不符（seed 旧段被改动？）")
         self.assertIsNot(first[0], second[0], "每次应返回新的 dict 对象")
-        baseline = copy.deepcopy(self.entries)
+        baseline = copy.deepcopy(first)
         second[0]["word"] = "被篡改"
         second[-1]["polarity"] = "strong_positive"
         second.pop()
@@ -513,8 +520,8 @@ class TestV4DeterminismAndStorage(_V4SeedCase):
                 )
         notes = [e.get("note") for e in normalized if e.get("note")]
         self.assertEqual(len(notes), V4_NEW_TOTAL, "validate_lexicon 应保留 v4 note 字段")
-        self.assertEqual(dict(Counter(e["category"] for e in normalized)), dict(seed.lexicon_counts()))
-        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", None), "4.1.0")
+        self.assertEqual(dict(Counter(e["category"] for e in normalized)), V4_COUNTS)
+        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", None), "4.2.0")
         self.assertEqual(storage.DEFAULT_LEXICON_VERSION, seed.DEFAULT_LEXICON_VERSION)
 
 

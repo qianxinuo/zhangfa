@@ -608,7 +608,7 @@ class ServerTestCase(unittest.TestCase):
             project["sentenceDiversity"], {"enabled": True, "windowSize": 5, "maxRepeat": 2}
         )
         # v3 内置词库：7 库、5 级极性、>= 1600 条，已去重、全部 builtin 且通过严格校验
-        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.1.0")
+        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.2.0")
         self.assertEqual(MAX_LEXICON_ENTRIES, 5000)
         self.assertGreaterEqual(len(lexicon), 1600)
         self.assertEqual(len(lexicon), len(samples.default_lexicon()))
@@ -2193,7 +2193,7 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(old_detail["report"]["informal"]["status"], "allowed")
 
     def test_v3_default_demo_report(self):
-        """默认 demo（v4 定稿 seed，4.1.0 起 2378 条）：77 分 / good；词性占比 / 倾向 / 句式多样性未达标，单类词频占比通过。"""
+        """默认 demo（v4.2 词库 2553 条）：77 分 / good；词性占比 / 倾向 / 句式多样性未达标，单类词频占比通过。"""
         boot, _ = self.call("GET", "/api/bootstrap")
         project = boot["project"]
         self.assertEqual(project["sentimentRequirement"]["enabled"], dict(DEFAULT_SENTIMENT_ENABLED))
@@ -3935,7 +3935,7 @@ class ServerTestCase(unittest.TestCase):
     def test_v4_lexicon_marker_3_0_migrates_keeping_custom_and_old_words(self):
         """v3 marker（3.0.0）：补齐 v4 新词、保留全部旧词与自拟（含与新增 seed 同词的自拟），幂等、可 reset。"""
         seed = validate_lexicon(samples.default_lexicon())
-        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.1.0")
+        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.2.0")
         boot, _ = self.call("GET", "/api/bootstrap")
         self.assertEqual(boot["lexicon"], seed, "全新 state 的词库应是规范化后的 v4 seed")
         self.assertEqual(self.read_state()["lexiconSeedVersion"], DEFAULT_LEXICON_VERSION)
@@ -3985,7 +3985,7 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(boot3["lexicon"], merged)
         self.assertEqual(self.read_state(), before)
 
-        # 迁移只做一次：marker 已是当前版本（4.1.0），删掉一条内置词后重启不会补回
+        # 迁移只做一次：marker 已是当前版本（4.2.0），删掉一条内置词后重启不会补回
         state2 = self.read_state()
         state2["lexicon"] = [e for e in state2["lexicon"] if e["id"] != seed[0]["id"]]
         self._write_state_raw(state2)
@@ -4612,7 +4612,7 @@ class V4CharacterConfigUnitTests(unittest.TestCase):
         return str(exc)
 
     def test_v4_default_constants_match_contract(self):
-        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.1.0")
+        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.2.0")
         self.assertEqual(
             DEFAULT_POLARITY_REQUIREMENT,
             {

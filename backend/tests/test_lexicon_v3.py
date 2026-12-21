@@ -10,8 +10,10 @@
 
 v4（V4_CONTRACT.md §2.3）在 v3 之上只追加：总量 2404；**v4.1（ENG-03）** 清退场景库 62 个
 代词/介词类虚词——旧 1972 段原位替换 36 条场景词（20 代词 + 16 介词），v4 段删除 26 条
-（12 代词 + 14 泛方位），总量 2378（旧 1972 段 + v4/v4.1 段 406 条），
-DEFAULT_LEXICON_VERSION="4.1.0"；本文件继续守住旧 969 词、旧 1972 条排序与全部 v3 下限，
+（12 代词 + 14 泛方位），总量 2378（旧 1972 段 + v4/v4.1 段 406 条）。**v4.2** 再追加 175 条
+常用叙事词与短语，总量 2553；v4.1 段按原 2378 条冻结，新增段由
+``test_lexicon_v42.py`` 单独验收。DEFAULT_LEXICON_VERSION="4.2.0"；本文件继续守住旧 969 词、
+旧 1972 条排序与全部 v3 下限，
 v4 新词专属断言（语料出处 / note / 新 tag / 新 polysemy 标记等）见 test_lexicon_v4.py。
 确定性排序只对旧 1972 条成立（v4.1 的 36 条原位替换除外，见 SCENE_CLEANUP_REPLACEMENTS），
 v4 新词按“类目 → 标签 → 编排名单”追加。
@@ -117,6 +119,8 @@ V3_BASELINE_TOTAL = 1972
 V4_TOTAL = 2378
 V4_NEW_TOTAL = 406
 V4_NEW_MIN, V4_NEW_MAX = 320, 450
+V42_NEW_TOTAL = 175
+ALL_TOTAL = V4_TOTAL + V42_NEW_TOTAL
 # v4.1 旧 1972 条（规范化 JSON：sort_keys、ensure_ascii=False、紧凑分隔符）的 SHA-256。
 V3_BASELINE_SHA256 = "af25fd6e3d932d4dc685c0e99e755ce36a5f01f4e5614cdcec875fed8617b320"
 # ENG-03 场景清理：旧 1972 段内原位替换的 36 个真实场景词（20 代词 + 16 介词 → 场景名词/形容词/动词）。
@@ -262,7 +266,8 @@ class _SeedCase(unittest.TestCase):
         }
         # v4：前 1972 条是 v3 定稿原样，之后 432 条是 v4 追加。
         cls.v3_base = cls.entries[:V3_BASELINE_TOTAL]
-        cls.v4_new = cls.entries[V3_BASELINE_TOTAL:]
+        # v4.1 冻结段；v4.2 追加段（最后 175 条）不在本文件旧口径内。
+        cls.v4_new = cls.entries[V3_BASELINE_TOTAL:V4_TOTAL]
         cls.by_cat_v3 = {
             cat: [e for e in cls.v3_base if e["category"] == cat] for cat in CATEGORY_ORDER
         }
@@ -273,7 +278,7 @@ class _SeedCase(unittest.TestCase):
 
 class TestV3Metadata(_SeedCase):
     def test_version_and_public_constants(self) -> None:
-        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.1.0")
+        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.2.0")
         self.assertEqual(tuple(seed.CATEGORY_ORDER), CATEGORY_ORDER)
         self.assertEqual(seed.CATEGORY_LABELS, CATEGORY_LABELS)
         self.assertEqual(tuple(seed.POLARITIES), POLARITIES)
@@ -301,7 +306,7 @@ class TestV3Metadata(_SeedCase):
 
     def test_total_size_and_new_word_volume(self) -> None:
         total = len(self.entries)
-        self.assertEqual(total, V4_TOTAL, "v4.1 词库总量应为 2378（旧 1972 段 + v4/v4.1 段 406）")
+        self.assertEqual(total, ALL_TOTAL, "v4.2 词库总量应为 2553（v4.1 的 2378 + v4.2 新 175）")
         self.assertEqual(len(self.v3_base), V3_BASELINE_TOTAL, "v3 基线 1972 条必须原样在前")
         self.assertEqual(len(self.v4_new), V4_NEW_TOTAL, "v4/v4.1 新增段应为 406 条")
         self.assertGreaterEqual(len(self.v4_new), V4_NEW_MIN, "v4 新增不得少于 320 条")
@@ -609,7 +614,7 @@ class TestV3BuildDeterminismAndStorage(_SeedCase):
             self.assertEqual(norm["category"], raw["category"])
             self.assertEqual(norm["word"], raw["word"])
         self.assertEqual(dict(Counter(e["category"] for e in normalized)), dict(seed.lexicon_counts()))
-        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", "3.0.0"), "4.1.0")
+        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", "3.0.0"), "4.2.0")
         self.assertEqual(storage.DEFAULT_LEXICON_VERSION, seed.DEFAULT_LEXICON_VERSION)
 
 

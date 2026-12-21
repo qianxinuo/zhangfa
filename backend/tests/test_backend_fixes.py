@@ -3004,7 +3004,7 @@ class LexiconMigrationTests(_BaseFixCase):
             status, _hdrs, payload = _http_request(port, "GET", "/api/bootstrap")
             self.assertEqual(status, 200, payload[:300])
             boot = _strict_json_loads(payload.decode("utf-8"))
-            self.assertEqual(SEED_LEXICON_VERSION, "4.1.0")
+            self.assertEqual(SEED_LEXICON_VERSION, "4.2.0")
             self.assertEqual(boot["revision"], 2)
             self.assertEqual(boot["project"]["title"], "迁移前项目")
             self.assertEqual([r["id"] for r in boot["reports"]], [report_id])
@@ -3018,7 +3018,7 @@ class LexiconMigrationTests(_BaseFixCase):
             backups = list(self.data_dir.glob("state.corrupt-*.json"))
             self.assertEqual(backups, [], "正常迁移不是损坏修复，不应产生 corrupt 备份")
             migrated = _strict_state(state_path)
-            self.assertEqual(migrated["lexiconSeedVersion"], "4.1.0")
+            self.assertEqual(migrated["lexiconSeedVersion"], "4.2.0")
             self.assertEqual(migrated["revision"], 2)
             self.assertEqual(migrated["project"]["title"], "迁移前项目")
             self.assertEqual(len(migrated["reports"]), 1)
@@ -3031,7 +3031,7 @@ class LexiconMigrationTests(_BaseFixCase):
         finally:
             self.stop_server(srv)
 
-        # 二次启动：marker 已是 4.1.0，不再清理用户自建同名 retired 词（幂等）
+        # 二次启动：marker 已是 4.2.0，不再清理用户自建同名 retired 词（幂等）
         srv2, port2 = self._new_server()
         try:
             status, _hdrs, payload = _http_request(port2, "GET", "/api/bootstrap")
@@ -3052,7 +3052,7 @@ class LexiconMigrationTests(_BaseFixCase):
             self.assertNotIn(retired_custom_word, {e["word"] for e in reset["lexicon"]})
             state_after = _strict_state(state_path)
             self.assertEqual(state_after["revision"], 3)
-            self.assertEqual(state_after["lexiconSeedVersion"], "4.1.0")
+            self.assertEqual(state_after["lexiconSeedVersion"], "4.2.0")
             self.assertEqual(len(state_after["lexicon"]), base_count)
             self.assertEqual(len(state_after["reports"]), 1)
         finally:

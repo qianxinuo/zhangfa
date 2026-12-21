@@ -30,7 +30,7 @@ scene 431。
 
 from __future__ import annotations
 
-DEFAULT_LEXICON_VERSION = "4.1.0"
+DEFAULT_LEXICON_VERSION = "4.2.0"
 
 # 4.1.0 场景库清退词（代词 + 纯介词/指示处所词/泛方位词；跨旧基线与 v4 新增段）。
 # 迁移用：storage 在 lexiconSeedVersion 4.0.0/marker 旧版本升级时，按
@@ -3286,6 +3286,218 @@ _V4_NOTES: dict[tuple[str, str], str] = {
 
 
 
+# ---------------------------------------------------------------------------
+# v4.2 常用叙事词增补（2026-12）
+# 只补小说里反复出现、属于剧情/人物/场景描写的词；不收人名、专名、粗口或生僻术语。
+# 全部追加在 v4.1 段之后，旧有词条与 ID 原样保持；本段不附带来源备注。
+# ---------------------------------------------------------------------------
+
+_V42_EMOTION_ROWS: list[tuple] = [
+    ("幸福", "形容词", "喜悦"),
+    ("欣喜若狂", "形容词", "喜悦"),
+    ("喜极而泣", "动词", "喜悦"),
+    ("陶醉", "动词", "喜悦"),
+    ("动心", "动词", "爱意"),
+    ("心仪", "动词", "爱意"),
+    ("迷恋", "动词", "爱意"),
+    ("倾心", "动词", "爱意"),
+    ("遗憾", "形容词", "怅然"),
+    ("后悔", "动词", "愧疚"),
+    ("寒心", "形容词", "怅然"),
+    ("崩溃", "动词", "悲伤"),
+    ("悲痛欲绝", "形容词", "悲伤"),
+    ("痛苦", "形容词", "悲伤"),
+    ("屈辱", "形容词", "羞耻/尴尬"),
+    ("羞耻", "形容词", "羞耻/尴尬"),
+    ("羞愤", "形容词", "愤怒"),
+    ("嫉妒", "动词", "嫉妒/羡慕"),
+    ("烦恼", "形容词", "焦虑"),
+    ("不耐烦", "形容词", "愤怒"),
+    ("火大", "形容词", "愤怒"),
+    ("杀意", "名词", "愤怒"),
+    ("心累", "动词", "麻木/空洞"),
+    ("魂飞魄散", "形容词", "恐惧"),
+]
+
+_V42_ACTION_ROWS: list[tuple] = [
+    ("点了点头", "动词", "weak_positive", "头部", False),
+    ("点点头", "动词", "weak_positive", "头部", False),
+    ("摇了摇头", "动词", "weak_negative", "头部", False),
+    ("摇摇头", "动词", "weak_negative", "头部", False),
+    ("深吸了一口气", "动词", "neutral", "躯干", False),
+    ("松了口气", "动词", "weak_positive", "躯干", False),
+    ("长舒一口气", "动词", "weak_positive", "躯干", False),
+    ("叹了口气", "动词", "weak_negative", "面部", False),
+    ("皱起眉头", "动词", "weak_negative", "面部", False),
+    ("瞪了一眼", "动词", "weak_negative", "眼神", False),
+    ("瞥了一眼", "动词", "neutral", "眼神", False),
+    ("扫了一眼", "动词", "neutral", "眼神", False),
+    ("眯起眼睛", "动词", "neutral", "眼神", False),
+    ("眨了眨眼睛", "动词", "neutral", "眼神", False),
+    ("移开视线", "动词", "neutral", "眼神", False),
+    ("偏了偏头", "动词", "neutral", "头部", False),
+    ("扭过头", "动词", "neutral", "头部", False),
+    ("扶额", "动词", "neutral", "头部", False),
+    ("挠头", "动词", "neutral", "头部", False),
+    ("揉了揉太阳穴", "动词", "neutral", "头部", False),
+    ("握紧拳头", "动词", "weak_negative", "手臂手部", False),
+    ("攥紧拳头", "动词", "weak_negative", "手臂手部", False),
+    ("抱拳", "动词", "weak_positive", "手臂手部", False),
+    ("作揖", "动词", "weak_positive", "手臂手部", False),
+    ("摆了摆手", "动词", "neutral", "手臂手部", False),
+    ("挥了挥手", "动词", "weak_positive", "手臂手部", False),
+    ("招了招手", "动词", "weak_positive", "手臂手部", False),
+    ("拍了拍手", "动词", "weak_positive", "手臂手部", False),
+    ("摊了摊手", "动词", "neutral", "手臂手部", False),
+    ("摊开手", "动词", "neutral", "手臂手部", False),
+    ("双手抱胸", "动词", "neutral", "手臂手部", True),
+    ("双手叉腰", "动词", "neutral", "躯干", True),
+    ("双手合十", "动词", "weak_positive", "手臂手部", True),
+    ("翘着二郎腿", "动词", "neutral", "下肢", True),
+    ("一瘸一拐", "形容词", "weak_negative", "下肢", True),
+    ("转身离开", "动词", "neutral", "躯干", True),
+    ("转身离去", "动词", "neutral", "躯干", True),
+    ("停下脚步", "动词", "neutral", "下肢", False),
+    ("凑上前", "动词", "neutral", "下肢", False),
+    ("加快脚步", "动词", "neutral", "下肢", False),
+    ("快步上前", "动词", "neutral", "下肢", False),
+    ("后退一步", "动词", "neutral", "下肢", False),
+    ("拍桌", "动词", "weak_negative", "手臂手部", False),
+    ("打了个响指", "动词", "neutral", "手臂手部", False),
+    ("俯下身", "动词", "neutral", "躯干", True),
+    ("缩了缩脖子", "动词", "weak_negative", "颈肩", False),
+]
+
+_V42_EXPRESSION_ROWS: list[tuple] = [
+    ("微微一笑", "动词", "weak_positive", "面部整体"),
+    ("莞尔一笑", "动词", "weak_positive", "面部整体"),
+    ("嫣然一笑", "动词", "weak_positive", "面部整体"),
+    ("嘴角勾起", "动词", "weak_positive", "口唇"),
+    ("嘴角抽搐", "动词", "weak_negative", "口唇"),
+    ("撇了撇嘴", "动词", "weak_negative", "口唇"),
+    ("张了张嘴", "动词", "neutral", "口唇"),
+    ("抿了抿嘴", "动词", "neutral", "口唇"),
+    ("舔了舔嘴唇", "动词", "neutral", "口唇"),
+    ("咬了咬嘴唇", "动词", "weak_negative", "口唇"),
+    ("嘟了嘟嘴", "动词", "weak_positive", "口唇"),
+    ("吐了吐舌头", "动词", "neutral", "口唇"),
+    ("做了个鬼脸", "动词", "neutral", "面部整体"),
+    ("脸色微变", "动词", "weak_negative", "面部整体"),
+    ("脸色一变", "动词", "weak_negative", "面部整体"),
+    ("脸色一沉", "动词", "weak_negative", "面部整体"),
+    ("面色一沉", "动词", "weak_negative", "面部整体"),
+    ("神色复杂", "形容词", "neutral", "面部整体"),
+    ("表情复杂", "形容词", "neutral", "面部整体"),
+    ("微微一怔", "动词", "neutral", "面部整体"),
+    ("愣了愣", "动词", "neutral", "面部整体"),
+    ("眼睛一亮", "动词", "weak_positive", "眼部"),
+    ("眼前一亮", "动词", "weak_positive", "眼部"),
+    ("瞪大了眼睛", "动词", "neutral", "眼部"),
+    ("翻了个白眼", "动词", "weak_negative", "眼部"),
+    ("眼神闪烁", "动词", "neutral", "眼部"),
+    ("眼神躲闪", "动词", "weak_negative", "眼部"),
+    ("垂下眼帘", "动词", "neutral", "眼部"),
+    ("目光一凝", "动词", "neutral", "眼部"),
+    ("脸颊微红", "动词", "weak_positive", "面部整体"),
+]
+
+_V42_PSYCHE_ROWS: list[tuple] = [
+    ("犹豫不决", "形容词", "意志"),
+    ("下定决心", "动词", "意志"),
+    ("在意", "动词", "动机"),
+    ("在乎", "动词", "动机"),
+    ("介意", "动词", "动机"),
+    ("警惕", "动词", "认知"),
+    ("戒备", "动词", "认知"),
+    ("领悟", "动词", "认知"),
+]
+
+_V42_APPEARANCE_ROWS: list[tuple] = [
+    ("戒指", "名词", "neutral", "服饰"),
+    ("眼镜", "名词", "neutral", "服饰"),
+    ("面具", "名词", "neutral", "服饰"),
+    ("制服", "名词", "neutral", "服饰"),
+    ("鳞片", "名词", "neutral", "伤残/特征"),
+    ("项链", "名词", "neutral", "服饰"),
+    ("高挑", "形容词", "weak_positive", "体型"),
+    ("礼服", "名词", "weak_positive", "服饰"),
+    ("围裙", "名词", "neutral", "服饰"),
+    ("校服", "名词", "neutral", "服饰"),
+    ("高跟鞋", "名词", "neutral", "服饰"),
+    ("披风", "名词", "neutral", "服饰"),
+    ("兜帽", "名词", "neutral", "服饰"),
+    ("白大褂", "名词", "neutral", "服饰"),
+    ("獠牙", "名词", "weak_negative", "伤残/特征"),
+    ("尖耳", "名词", "neutral", "伤残/特征"),
+    ("精致", "形容词", "weak_positive", "容貌"),
+    ("纤细", "形容词", "weak_positive", "体型"),
+    ("白皙", "形容词", "weak_positive", "容貌"),
+    ("妖娆", "形容词", "weak_positive", "气质"),
+    ("冷艳", "形容词", "weak_positive", "气质"),
+    ("俊秀", "形容词", "weak_positive", "容貌"),
+]
+
+_V42_SCENE_ROWS: list[tuple] = [
+    ("城市", "名词", "neutral", "地理空间"),
+    ("学校", "名词", "neutral", "地理空间"),
+    ("街道", "名词", "neutral", "地理空间"),
+    ("早上", "名词", "neutral", "时间节律"),
+    ("办公室", "名词", "neutral", "地理空间"),
+    ("厨房", "名词", "neutral", "地理空间"),
+    ("教室", "名词", "neutral", "地理空间"),
+    ("宿舍", "名词", "neutral", "地理空间"),
+    ("小镇", "名词", "neutral", "地理空间"),
+    ("餐厅", "名词", "neutral", "地理空间"),
+    ("舞台", "名词", "neutral", "地理空间"),
+    ("中午", "名词", "neutral", "时间节律"),
+    ("浴室", "名词", "neutral", "地理空间"),
+    ("电梯", "名词", "neutral", "地理空间"),
+    ("医院", "名词", "neutral", "地理空间"),
+    ("卧室", "名词", "neutral", "地理空间"),
+    ("阳台", "名词", "neutral", "地理空间"),
+    ("公园", "名词", "neutral", "地理空间"),
+    ("咖啡厅", "名词", "neutral", "地理空间"),
+    ("夜晚", "名词", "neutral", "时间节律"),
+    ("白天", "名词", "neutral", "时间节律"),
+    ("超市", "名词", "neutral", "地理空间"),
+    ("夜里", "名词", "neutral", "时间节律"),
+    ("哈哈哈", "拟声词", "neutral", "声响环境"),
+    ("嘿嘿", "拟声词", "neutral", "声响环境"),
+    ("嗷嗷", "拟声词", "neutral", "声响环境"),
+    ("啧啧", "拟声词", "neutral", "声响环境"),
+    ("噗嗤", "拟声词", "neutral", "声响环境"),
+    ("啪嗒", "拟声词", "neutral", "声响环境"),
+]
+
+_V42_IMAGERY_ROWS: list[tuple] = [
+    ("法杖", "名词", "宗教意象"),
+    ("丧尸", "名词", "暗黑意象"),
+    ("邪神", "名词", "宗教意象"),
+    ("契约", "名词", "宗教意象"),
+    ("结界", "名词", "宗教意象"),
+    ("符文", "名词", "宗教意象"),
+    ("魔物", "名词", "暗黑意象"),
+    ("王座", "名词", "哥特意象"),
+    ("法阵", "名词", "宗教意象"),
+    ("魔杖", "名词", "哥特意象"),
+    ("亡灵", "名词", "暗黑意象"),
+    ("咒语", "名词", "宗教意象"),
+    ("祭品", "名词", "宗教意象"),
+    ("怨灵", "名词", "暗黑意象"),
+    ("骨龙", "名词", "暗黑意象"),
+    ("法袍", "名词", "哥特意象"),
+]
+
+_V42_ROWS_BY_CATEGORY: dict[str, list[tuple]] = {
+    "emotion": _V42_EMOTION_ROWS,
+    "action": _V42_ACTION_ROWS,
+    "expression": _V42_EXPRESSION_ROWS,
+    "psyche": _V42_PSYCHE_ROWS,
+    "appearance": _V42_APPEARANCE_ROWS,
+    "scene": _V42_SCENE_ROWS,
+    "imagery": _V42_IMAGERY_ROWS,
+}
+
 _ROWS_BY_CATEGORY: dict[str, list[tuple]] = {
     "emotion": _EMOTION_ROWS,
     "action": _ACTION_ROWS,
@@ -3357,13 +3569,21 @@ def build_lexicon() -> list[dict]:
         base = len(_ROWS_BY_CATEGORY[category])
         for index, row in enumerate(_V4_ROWS_BY_CATEGORY[category], start=base + 1):
             entries.append(_make_entry(category, row, index))
+    for category in CATEGORY_ORDER:
+        base = len(_ROWS_BY_CATEGORY[category]) + len(_V4_ROWS_BY_CATEGORY[category])
+        for index, row in enumerate(_V42_ROWS_BY_CATEGORY[category], start=base + 1):
+            entries.append(_make_entry(category, row, index))
     return entries
 
 
 def lexicon_counts() -> dict[str, int]:
     """返回 7 个类别的内置词条数。"""
     return {
-        category: len(_ROWS_BY_CATEGORY[category]) + len(_V4_ROWS_BY_CATEGORY[category])
+        category: (
+            len(_ROWS_BY_CATEGORY[category])
+            + len(_V4_ROWS_BY_CATEGORY[category])
+            + len(_V42_ROWS_BY_CATEGORY[category])
+        )
         for category in CATEGORY_ORDER
     }
 
