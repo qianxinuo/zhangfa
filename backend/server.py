@@ -647,8 +647,10 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
             return {}
         try:
             data = json.loads(raw.decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValidationError("请求体不是有效的 JSON") from exc
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            # json.loads 对超长整数抛普通 ValueError（int 位数上限）、深层嵌套抛 RecursionError；
+            # 都属于请求体问题 → 400，不能漏成 500（DATA-05）。
+            raise ValidationError("请求体不是有效的 JSON（可能包含超大整数或嵌套过深）") from exc
         if not isinstance(data, dict):
             raise ValidationError("请求体应为 JSON 对象")
         return data
@@ -788,7 +790,8 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
             try:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
-                raise StorageError(f"无法创建目录：{folder}（{exc}）") from exc
+                logger.error("创建目录失败（%s）：%s", folder, exc)
+                raise StorageError("无法创建目录：请检查数据目录写入权限") from exc
             if not storage_module.open_folder(str(folder)):
                 logger.warning("打开文件夹失败（已忽略）：%s", folder)
             self._send_json(200, {"ok": True, "path": str(folder)})
@@ -842,7 +845,8 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
         except FileNotFoundError as exc:
             raise NotFoundError("资源不存在") from exc
         except OSError as exc:
-            raise StorageError(f"读取静态资源失败：{exc}") from exc
+            logger.error("读取静态资源失败：%s", exc)
+            raise StorageError("读取静态资源失败") from exc
 
         suffix = candidate.suffix.lower()
         content_type = _MIME_OVERRIDES.get(suffix) or mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"

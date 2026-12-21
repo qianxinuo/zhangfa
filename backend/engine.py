@@ -59,7 +59,7 @@ from typing import Any, Iterable, Sequence
 # ---------------------------------------------------------------------------
 
 ENGINE_NAME = "zhangfa-engine"
-ENGINE_VERSION = "4.1.0"
+ENGINE_VERSION = "4.2.0"
 
 ELEMENT_KEYS: tuple[str, ...] = ("dialogue", "narration", "action", "modality", "scene")
 TOGGLE_KEYS: tuple[str, ...] = ("narration", "action", "modality", "scene")
@@ -334,10 +334,12 @@ _SYNONYM_GROUPS: dict[str, tuple[str, ...]] = {
 }
 
 METHOD_NOTE = (
-    "占比按已启用要素的命中字数归一化：引号（含引号）内的对白整段计为「对话」，其余文字按"
+    "占比按已启用要素的归属区覆盖字数归一化：引号（含引号）内的对白整段计为「对话」，其余文字按"
     "。！？!?；;，,、：: 切成小句，依动作 / 神态表情或心理状态 / 场景词命中数最多者归类"
     "（并列按动作→情态→场景；情感、外貌描写、比喻意象不单独归要素，落「旁白」），无命中归"
-    "「旁白」；百分比用最大余数法取整，使已启用要素实测合计 100%。"
+    "「旁白」；百分比用最大余数法取整，使已启用要素实测合计 100%。注意归属区覆盖字数（shares[].matchedChars）"
+    "不等于词库命中字数：报告另列 hitWordChars 为 spans.marks 按字符去重后的真实命中字数（仅统计词库命中，"
+    "同一字符只计一次，不含归属区里未命中的字）。"
     "词库采用 7 类（情感 / 动作 / 神态表情 / 心理状态 / 外貌描写 / 场景 / 比喻意象）、7 词性"
     "（形容词 / 动词 / 名词 / 副词 / 量词 / 介词·方位词 / 拟声词）与 5 级极性（强正面 / "
     "弱正面 / 中性 / 弱负面 / 强负面，区别于旧 3 级情感倾向）。词性占比只统计带极性的 4 类"
@@ -352,7 +354,9 @@ METHOD_NOTE = (
     "归属区属性归类的 pattern 滑窗重复检测，并对非空段落句首按人物名 > 人称代词 > 引号 > 其他"
     " 判定锚点，人物名/代词开头按同一窗口单独检查；短文本按实际句数/段数为窗口；maxRepeat 归一"
     "为 min(maxRepeat, windowSize - 1)）与言语行为（归属区动词优先，其次按标点/疑问词/否定词"
-    "推断）的口径详见对应 methodNote；句式多样性 fail 以 warning 级 issue 提示，不视为硬伤；"
+    "推断）的口径详见对应 methodNote；句式多样性同一句式（或同一句首锚点）的多个违规窗口合并为一条"
+    " issue，title/detail 注明窗口数、涉及句数/段数与单窗峰值，逐窗明细保留在 sentenceDiversity 的"
+    " patternViolations / openingViolations；fail 以 warning 级 issue 提示，不视为硬伤；"
     "逐角色 / 场景目标、未启用组与句首锚点均保留了仅统计不判定的兼容路径。"
 )
 
@@ -508,11 +512,11 @@ _INFORMAL_PUNCT_RE = re.compile(r"…+|—+|\.{3,}")
 
 # ---- 引号 / 标点 -----------------------------------------------------------
 
-_QUOTE_OPEN = {"“": "”", "「": "」", "『": "』"}
-_QUOTE_CLOSE = {"”": "“", "」": "「", "』": "『"}
+_QUOTE_OPEN = {"“": "”", "「": "」", "『": "』", "‘": "’"}
+_QUOTE_CLOSE = {"”": "“", "」": "「", "』": "『", "’": "‘"}
 _SENTENCE_ENDS = set("。！？!?…")
 _CLAUSE_DELIMS = set("。！？!?；;，,、：:")
-_TRAILING_CLOSERS = "”」』\""
+_TRAILING_CLOSERS = "”」』’\""
 
 # ---- 说话动词 ---------------------------------------------------------------
 # 用于判断「名字 + 说话动词」的归属线索（较宽）；纯对话模式允许的提示语只认
@@ -1059,6 +1063,25 @@ def _split_paragraphs(article: str) -> list[str]:
     return paragraphs
 
 
+def _is_apostrophe(text: str, index: int) -> bool:
+    """‘’ 位于英文词内或词尾所有格（it’s、don’t、林夏’s）时视为撇号，不当作中文单引号。
+
+    只有「后面紧跟 ASCII 字母/数字」且前面是字母的弯引号才按撇号跳过：
+    - 右单引号 ’ 前面可以是英文或汉字（it’s、林夏’s）；
+    - 左单引号 ‘ 只在前一个字符也是 ASCII 字母时才算词内撇号（don‘t），
+      像「他说‘OK’」这种 ‘ 后接英文单词的开引号仍正常参与配对。
+    """
+    if text[index] not in "‘’":
+        return False
+    prev = text[index - 1] if index > 0 else ""
+    nxt = text[index + 1] if index + 1 < len(text) else ""
+    if not (nxt.isascii() and nxt.isalnum()):
+        return False
+    if text[index] == "’":
+        return bool(prev) and prev.isalnum()
+    return bool(prev) and prev.isascii() and prev.isalnum()
+
+
 def _find_quote_pairs(text: str) -> list[tuple[int, int]]:
     """返回最外层成对引号 (open_index, close_index)，按出现顺序排列。"""
     pairs: list[tuple[int, int]] = []
@@ -1081,10 +1104,16 @@ def _find_quote_pairs(text: str) -> list[tuple[int, int]]:
             i += 1
             continue
         if ch in _QUOTE_OPEN:
+            if ch in "‘’" and _is_apostrophe(text, i):
+                i += 1
+                continue
             stack.append((ch, i))
             i += 1
             continue
         if ch in _QUOTE_CLOSE:
+            if ch in "‘’" and _is_apostrophe(text, i):
+                i += 1
+                continue
             want = _QUOTE_CLOSE[ch]
             if stack and stack[-1][0] == want:
                 _, start = stack.pop()
@@ -2080,13 +2109,61 @@ _INFORMAL_SUGGESTIONS_STRICT: tuple[str, ...] = (
 )
 
 
+def _quotes_balanced(fragment: str) -> bool:
+    """粗检引号是否配平（小句级示例截取时避免半截引号）。"""
+    if fragment.count('"') % 2:
+        return False
+    for opener, closer in _QUOTE_OPEN.items():
+        if fragment.count(opener) != fragment.count(closer):
+            return False
+    return True
+
+
+def _sentence_excerpt(text: str, position: int, limit: int = 26) -> str:
+    """按句子 / 引号边界取包含 position 的示例（DOC-02：不截半句、不截断引号）。"""
+    pairs = _find_quote_pairs(text)
+    spans = _split_sentences(text, pairs)
+    s, e = 0, len(text)
+    for sp_s, sp_e in spans:
+        if sp_s <= position < sp_e:
+            s, e = sp_s, sp_e
+            break
+    sentence = text[s:e].strip()
+    if not sentence:
+        return ""
+    if len(sentence) <= limit:
+        return sentence
+    # 命中落在引号内：优先保留整段引号（引号必闭合）；引号本身过长时在引号内截断并补闭合引号
+    for q0, q1 in pairs:
+        if s <= q0 <= position <= q1 < e:
+            quoted = text[q0 : q1 + 1]
+            if len(quoted) <= limit:
+                return quoted
+            inner = quoted[1:-1].strip()
+            room = max(1, limit - 2)
+            if len(inner) <= room:
+                return quoted
+            return quoted[0] + inner[: room - 1].rstrip() + "…" + quoted[-1]
+    # 命中不在引号内：取包含命中的小句（保留句读）；小句引号不配平时退回整句截断
+    rel = position - s
+    for c_start, c_end in _split_clauses(sentence):
+        if c_start <= rel < c_end:
+            clause = sentence[c_start:c_end].strip()
+            if clause and _quotes_balanced(clause):
+                if len(clause) <= limit:
+                    return clause
+                return _clip(clause, limit)
+            break
+    return _clip(sentence, limit)
+
+
 def _examples_from_positions(
     paragraphs: Sequence[str], positions: Sequence[tuple[int, int, int]], limit: int = 26
 ) -> list[str]:
     examples: list[str] = []
     for p_idx, start, end in positions:
         text = paragraphs[p_idx]
-        snippet = _clip(text[max(0, start - 8) : min(len(text), end + 8)].strip(), limit)
+        snippet = _sentence_excerpt(text, start, limit)
         if snippet and snippet not in examples:
             examples.append(snippet)
         if len(examples) >= 2:
@@ -2733,6 +2810,96 @@ def _compute_opening_anchors(paragraphs: Sequence[str], names: Sequence[str] = (
     return [_detect_opening_anchor(text, names) for text in paragraphs]
 
 
+def _index_ranges(indexes: Sequence[int]) -> str:
+    """把 0-based 索引集合写成 1-based 区间文本，如「1–12」「2、4–6」。"""
+    ordered = sorted({int(i) for i in indexes})
+    if not ordered:
+        return ""
+    parts: list[str] = []
+    start = prev = ordered[0]
+    for value in ordered[1:]:
+        if value == prev + 1:
+            prev = value
+            continue
+        parts.append(str(start + 1) if start == prev else f"{start + 1}–{prev + 1}")
+        start = prev = value
+    parts.append(str(start + 1) if start == prev else f"{start + 1}–{prev + 1}")
+    return "、".join(parts)
+
+
+def _group_diversity_violations(violations: Sequence[dict]) -> list[dict]:
+    """ENG-10：同一句式（或同一句首锚点）的多个滑窗违规合并为一组，对应一条 issue。"""
+    groups: dict[tuple[str, str], dict] = {}
+    for violation in violations:
+        if not isinstance(violation, dict):
+            continue
+        is_opening = violation.get("kind") == "opening"
+        key = ("opening", str(violation.get("anchor", "person"))) if is_opening else (
+            "pattern",
+            str(violation.get("patternKey", "")),
+        )
+        group = groups.get(key)
+        if group is None:
+            group = {
+                "kind": "opening" if is_opening else "pattern",
+                "patternKey": violation.get("patternKey", ""),
+                "patternLabel": violation.get("patternLabel", ""),
+                "anchor": violation.get("anchor"),
+                "anchorLabel": violation.get("anchorLabel"),
+                "windowSize": int(violation.get("windowSize", 0)),
+                "limit": int(violation.get("limit", 0)),
+                "windows": [],
+                "windowCount": 0,
+                "lineIndexes": [],
+                "lineCount": 0,
+                "maxCount": 0,
+                "firstIndex": int(violation.get("startIndex", 0)),
+                "lastIndex": int(violation.get("endIndex", 0)),
+                "detail": "",
+            }
+            groups[key] = group
+        group["windows"].append(violation)
+        group["windowCount"] += 1
+        group["maxCount"] = max(group["maxCount"], int(violation.get("count", 0)))
+        group["firstIndex"] = min(group["firstIndex"], int(violation.get("startIndex", 0)))
+        group["lastIndex"] = max(group["lastIndex"], int(violation.get("endIndex", 0)))
+        group["lineIndexes"] = sorted(
+            set(group["lineIndexes"]) | {int(i) for i in (violation.get("lineIndexes") or [])}
+        )
+    for group in groups.values():
+        group["lineCount"] = len(group["lineIndexes"])
+    return list(groups.values())
+
+
+def _diversity_group_detail(group: dict) -> str:
+    """合并组的 issue detail：保留首窗描述，补总窗口数 / 涉及句数 / 单窗峰值与逐窗摘要。"""
+    first = group["windows"][0]
+    kind = group["kind"]
+    unit = "段" if kind == "opening" else "句"
+    if kind == "opening":
+        summary = (
+            f"{group['windowSize']} 段滑窗内人物名/人称代词开头超过上限 {group['limit']} 次："
+            f"共命中 {group['windowCount']} 个违规窗口，涉及第 {_index_ranges(group['lineIndexes'])} 段，"
+            f"单窗最多出现 {group['maxCount']} 次。"
+        )
+        ref = "sentenceDiversity.openingViolations"
+    else:
+        summary = (
+            f"{group['windowSize']} 句滑窗内同一句式超过上限 {group['limit']} 次："
+            f"共命中 {group['windowCount']} 个违规窗口，涉及第 {_index_ranges(group['lineIndexes'])} 句对白，"
+            f"单窗最多重复 {group['maxCount']} 次。"
+        )
+        ref = "sentenceDiversity.patternViolations"
+    windows = [
+        f"第 {int(w.get('startIndex', 0)) + 1}–{int(w.get('endIndex', 0)) + 1} {unit}（{int(w.get('count', 0))} 次）"
+        for w in group["windows"]
+    ]
+    shown = "、".join(windows[:6])
+    if len(windows) > 6:
+        shown += f" 等 {len(windows)} 个窗口（完整明细见 {ref}）"
+    return f"{first.get('detail', '')}{summary}逐窗：{shown}。"
+
+
 def _build_sentence_diversity(
     dialogue_lines: Sequence[dict],
     requirement: dict,
@@ -2889,6 +3056,10 @@ def _build_sentence_diversity(
                 )
 
     violations = pattern_violations + opening_violations
+    pattern_groups = _group_diversity_violations(pattern_violations)
+    opening_groups = _group_diversity_violations(opening_violations)
+    for group in pattern_groups + opening_groups:
+        group["detail"] = _diversity_group_detail(group)
 
     if not enabled:
         status = "pass"
@@ -2907,7 +3078,8 @@ def _build_sentence_diversity(
             )
             pattern_text = (
                 prefix
-                + f"命中 {len(pattern_violations)} 条违规（详见 issues，最多列 {DIVERSITY_ISSUE_LIMIT} 条）"
+                + f"命中 {len(pattern_violations)} 个违规窗口，合并为 {len(pattern_groups)} 条问题"
+                + f"（详见 issues，最多列 {DIVERSITY_ISSUE_LIMIT} 条）"
             )
         elif total < window:
             pattern_text = (
@@ -2937,7 +3109,8 @@ def _build_sentence_diversity(
             if opening_violations:
                 opening_text = (
                     opening_prefix
-                    + f"人物/代词开头超过 {limit} 次，命中 {len(opening_violations)} 条违规"
+                    + f"人物/代词开头超过 {limit} 次，命中 {len(opening_violations)} 个违规窗口，"
+                    + f"合并为 {len(opening_groups)} 条问题"
                 )
             else:
                 opening_text = opening_prefix + f"人物/代词开头均不超过 {limit} 次"
@@ -2959,6 +3132,8 @@ def _build_sentence_diversity(
         "violations": violations,
         "patternViolations": pattern_violations,
         "openingViolations": opening_violations,
+        "patternGroups": pattern_groups,
+        "openingGroups": opening_groups,
         "detail": detail,
         "methodNote": SENTENCE_DIVERSITY_METHOD_NOTE,
     }
@@ -2994,6 +3169,8 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
     para_info: list[dict] = []
     dialogue_lines: list[dict] = []
     matched = {key: 0 for key in ELEMENT_KEYS}
+    # ENG-09：词库真实命中字数（spans.marks 覆盖的字符，按要素去重，不含归属区里未命中的字）
+    hit_positions: dict[str, set[tuple[int, int]]] = {key: set() for key in ELEMENT_KEYS}
     tag_accum: dict[str, dict[str, dict]] = {cat: {} for cat in CATEGORY_KEYS}
     tag_order: dict[tuple[str, str], int] = {}
     order_counter = 0
@@ -3232,6 +3409,12 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             spans_out.append({"start": span["start"], "end": span["end"], "kind": span["kind"], "marks": marks})
             if span["kind"] in matched:
                 matched[span["kind"]] += _non_ws_len(text[span["start"] : span["end"]])
+            if span["kind"] in hit_positions:
+                bucket = hit_positions[span["kind"]]
+                for mark in marks:
+                    for pos in range(max(0, int(mark["start"])), min(len(text), int(mark["end"]))):
+                        if not text[pos].isspace():
+                            bucket.add((p_idx, pos))
 
         para_info.append(
             {"text": text, "spans": spans_out, "pairs": pairs, "colon": colon, "opening": openings[p_idx]}
@@ -3294,6 +3477,9 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             }
         )
 
+    hit_word_chars: dict[str, int] = {key: len(hit_positions[key]) for key in ELEMENT_KEYS}
+    hit_word_chars["total"] = sum(hit_word_chars[key] for key in ELEMENT_KEYS)
+
     # ---- 配比 ----------------------------------------------------------------
     targets = _compute_targets(norm, enabled)
     actuals = _largest_remainder({key: float(matched[key]) for key in ELEMENT_KEYS if enabled[key]}, 100)
@@ -3309,9 +3495,10 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
                     "target": 0,
                     "actual": 0,
                     "diff": 0,
-                    "status": "pass",
-                    "matchedChars": int(matched[key]),
-                    "note": "未启用",
+                        "status": "pass",
+                        "matchedChars": int(matched[key]),
+                        "hitWordChars": int(len(hit_positions[key])),
+                        "note": "未启用",
                 }
             )
             continue
@@ -3339,6 +3526,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
                 "diff": diff,
                 "status": status,
                 "matchedChars": int(matched[key]),
+                "hitWordChars": int(len(hit_positions[key])),
                 "note": note,
             }
         )
@@ -3387,6 +3575,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
         paragraph_index: int | None = None,
         start: int | None = None,
         end: int | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         issue: dict[str, Any] = {
             "id": "",
@@ -3404,6 +3593,9 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             issue["start"] = int(start)
         if end is not None:
             issue["end"] = int(end)
+        if extra:
+            for key, value in extra.items():
+                issue.setdefault(key, value)
         issues.append(issue)
 
     # -- 配比问题（先于规则；排序时再按严重程度稳定重排） --------------------
@@ -3481,7 +3673,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
     # 关闭的复用检查只保留结构化结果（enabled=false），不生成问题。
     for item in (over_share_items if repetition["share"]["enabled"] else []):
         label = CATEGORY_LABELS[item["category"]]
-        alternatives = "、".join(item["alternatives"][:3]) if item["alternatives"] else "同词性近义词"
+        alternatives = "、".join(item["alternatives"]) if item["alternatives"] else "同词性近义词"
         add_issue(
             "warning",
             "word_repeat_share",
@@ -3495,7 +3687,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
     count_limit = int(repetition["count"]["limit"])
     for item in (over_count_items if repetition["count"]["enabled"] else []):
         label = CATEGORY_LABELS[item["category"]]
-        alternatives = "、".join(item["alternatives"][:3]) if item["alternatives"] else "同义或近义表达"
+        alternatives = "、".join(item["alternatives"]) if item["alternatives"] else "同义或近义表达"
         add_issue(
             "warning",
             "word_repeat_count",
@@ -3574,49 +3766,53 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             paragraph_index=profile["paragraphIndexes"][0] if profile["paragraphIndexes"] else None,
         )
 
-    # C6：句式多样性 + 句首锚点（风格提醒：status=fail 但 issue 一律 warning，最多 3 条）
-    pattern_violations = list(sentence_diversity.get("patternViolations", []))
-    opening_violations = list(sentence_diversity.get("openingViolations", []))
-    selected_violations: list[dict] = []
-    if pattern_violations and opening_violations:
-        pattern_slots = min(len(pattern_violations), DIVERSITY_ISSUE_LIMIT - 1)
-        opening_slots = min(len(opening_violations), DIVERSITY_ISSUE_LIMIT - pattern_slots)
-        selected_violations = pattern_violations[:pattern_slots] + opening_violations[:opening_slots]
-    elif pattern_violations:
-        selected_violations = pattern_violations[:DIVERSITY_ISSUE_LIMIT]
+    # C6：句式多样性 + 句首锚点（按句式 / 锚点合并滑窗窗口，风格提醒一律 warning，最多 3 条）
+    pattern_groups = list(sentence_diversity.get("patternGroups", []))
+    opening_groups = list(sentence_diversity.get("openingGroups", []))
+    selected_groups: list[dict] = []
+    if pattern_groups and opening_groups:
+        pattern_slots = min(len(pattern_groups), DIVERSITY_ISSUE_LIMIT - 1)
+        opening_slots = min(len(opening_groups), DIVERSITY_ISSUE_LIMIT - pattern_slots)
+        selected_groups = pattern_groups[:pattern_slots] + opening_groups[:opening_slots]
+    elif pattern_groups:
+        selected_groups = pattern_groups[:DIVERSITY_ISSUE_LIMIT]
     else:
-        selected_violations = opening_violations[:DIVERSITY_ISSUE_LIMIT]
-    for violation in selected_violations:
-        if violation.get("kind") == "opening":
-            paragraph_indexes = [int(i) for i in violation.get("paragraphIndexes", [])]
-            first_index = paragraph_indexes[0] if paragraph_indexes else 0
+        selected_groups = opening_groups[:DIVERSITY_ISSUE_LIMIT]
+    for group in selected_groups:
+        window_count = int(group.get("windowCount", 0) or 0)
+        line_count = int(group.get("lineCount", 0) or 0)
+        max_count = int(group.get("maxCount", 0) or 0)
+        line_indexes = [int(i) for i in group.get("lineIndexes", [])]
+        if group.get("kind") == "opening":
+            first_index = line_indexes[0] if line_indexes else 0
             excerpt = paragraphs[first_index] if 0 <= first_index < len(paragraphs) else ""
             add_issue(
                 "warning",
                 "sentence_diversity",
-                f"句式多样性不足：「{violation['patternLabel']}」在 {violation['windowSize']} 段内出现 {violation['count']} 次",
-                violation["detail"]
-                + f"（上限 {violation['limit']} 次，涉及第 {'、'.join(str(i + 1) for i in paragraph_indexes)} 段；"
-                f"人物/代词开头合计 {violation['count']} 段）",
+                f"句式多样性不足：「{group['patternLabel']}」在 {group['windowSize']} 段内出现 {max_count} 次"
+                f"（命中 {window_count} 个窗口 / 涉及 {line_count} 段）",
+                group["detail"],
                 "打破人物/代词开头：可改用环境、动作、声音或引语起句，把人物名或代词后移；"
                 "在同一窗口内交替使用场景先行、动作句、引语开头等不同起句方式，避免连续以「人物名 + 动作 + 对白」的模板段落开场。",
                 excerpt=excerpt,
                 paragraph_index=first_index,
+                extra={"windowCount": window_count, "lineCount": line_count},
             )
         else:
-            first_index = int(violation["lineIndexes"][0])
+            first_index = line_indexes[0] if line_indexes else 0
             line = dialogue_lines[first_index]
             add_issue(
                 "warning",
                 "sentence_diversity",
-                f"句式多样性不足：「{violation['patternLabel']}」在 {violation['windowSize']} 句内重复 {violation['count']} 次",
-                violation["detail"]
-                + f"（上限 {violation['limit']} 次，涉及第 {'、'.join(str(i + 1) for i in violation['lineIndexes'])} 句对白）",
+                f"句式多样性不足：「{group['patternLabel']}」在 {group['windowSize']} 句内重复 {max_count} 次"
+                f"（命中 {window_count} 个窗口 / 涉及 {line_count} 句）",
+                group["detail"],
                 "在同一窗口内交替使用不同句式：可改写为独白式、话后归属式，或在归属区补充动作、神态、形容词与环境描写，避免连续同构。",
                 excerpt=line["_excerpt"],
                 paragraph_index=line["paragraphIndex"],
                 start=line["_issueStart"],
                 end=line["_issueEnd"],
+                extra={"windowCount": window_count, "lineCount": line_count},
             )
 
     language_checks.append(
@@ -4215,6 +4411,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
         "paragraphCount": len(paragraphs),
         "stats": stats,
         "shares": shares_out,
+        "hitWordChars": hit_word_chars,
         "characters": characters_out,
         "ruleChecks": rule_checks,
         "languageChecks": language_checks,
@@ -4252,6 +4449,62 @@ def _share_percent_text(key: str, value: Any) -> str:
     if abs(number - round(number)) < 1e-9:
         return f"{int(round(number))}%"
     return f"{number:g}%"
+
+
+def _report_hit_word_chars(report: Any) -> dict[str, int] | None:
+    """ENG-09：读取 / 重算词库真实命中字数（spans.marks 按字符去重，区别于归属区覆盖字数）。
+
+    优先级：顶层 hitWordChars → 由 paragraphs[*].spans[*].marks 重算（兼容旧报告）→
+    shares[*].hitWordChars → None（无法得知时由调用方明确标注，不再拿归属区覆盖字数冒充）。
+    """
+    r = report if isinstance(report, dict) else {}
+    raw = r.get("hitWordChars")
+    if isinstance(raw, dict):
+        out = {key: int(raw.get(key, 0) or 0) for key in ELEMENT_KEYS}
+        out["total"] = int(raw.get("total", sum(out.values())) or 0)
+        return out
+    paragraphs = r.get("paragraphs")
+    if isinstance(paragraphs, list):
+        computed: dict[str, set[int]] = {key: set() for key in ELEMENT_KEYS}
+        found = False
+        for p_index, para in enumerate(paragraphs):
+            if not isinstance(para, dict):
+                continue
+            text = str(para.get("text") or "")
+            spans = para.get("spans")
+            if not isinstance(spans, list):
+                continue
+            for span in spans:
+                if not isinstance(span, dict) or span.get("kind") not in computed:
+                    continue
+                marks = span.get("marks")
+                if not isinstance(marks, list):
+                    continue
+                bucket = computed[span["kind"]]
+                for mark in marks:
+                    if not isinstance(mark, dict):
+                        continue
+                    try:
+                        ms, me = int(mark.get("start", 0)), int(mark.get("end", 0))
+                    except (TypeError, ValueError):
+                        continue
+                    found = True
+                    for pos in range(max(0, ms), min(len(text), me)):
+                        if not text[pos].isspace():
+                            bucket.add((p_index, pos))
+        if found:
+            out = {key: len(computed[key]) for key in ELEMENT_KEYS}
+            out["total"] = sum(out.values())
+            return out
+    shares = r.get("shares")
+    if isinstance(shares, list) and any(isinstance(s, dict) and "hitWordChars" in s for s in shares):
+        out = {key: 0 for key in ELEMENT_KEYS}
+        for share in shares:
+            if isinstance(share, dict) and share.get("key") in out:
+                out[share["key"]] = int(share.get("hitWordChars", 0) or 0)
+        out["total"] = sum(out.values())
+        return out
+    return None
 
 
 def build_ai_prompt(report: Any, project: Any = None) -> str:
@@ -4310,6 +4563,10 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
             f"  - {share.get('label', share.get('key'))}：目标 {_share_percent_text('', share.get('target', 0))}，"
             f"实测 {_share_percent_text('', share.get('actual', 0))}（{share.get('status', '')}）"
         )
+    out.append(
+        "  - 口径：实测占比按「归属区覆盖字数」归一（引号内对白整段、其余按小句归属），覆盖字数不等于词库命中字数；"
+        "词库真实命中字数见「三、实测数据」。"
+    )
     out.append("- 规则检查：")
     if rule_checks:
         for check in rule_checks:
@@ -4391,7 +4648,8 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
         "对白少于 2 句不判违规；上限先按 maxRepeat = min(maxRepeat, windowSize - 1) 归一（如 window 3 / maxRepeat 3 → 3 / 2）。"
         "句首锚点：对每个非空段落取第一个非空白字符，按「人物名开头（完整人名，最长优先）→ 人称代词开头（我/你/您/他/她/它/咱/这/那及复数）→ 引号开头 → 其他开头」归类；"
         "连续 w 段窗口（默认 5 段，非空段落不足 5 段且 ≥2 段时以全部段落为唯一窗口）内人物名 / 人称代词开头合计超过上限即记 opening 违规；"
-        "opening 与 pattern 违规合并时仍保留两类（各按上限截取、总计最多 3 条）；组关闭或段落不足 2 段时仍统计但不判失败；违规 issue 固定为 warning。"
+        "同一句式（pattern）或同一锚点（opening）的多个滑窗违规合并为一条 issue（窗口数、涉及句数/段数与单窗峰值写入 title 与 detail，逐窗明细保留在 sentenceDiversity.patternViolations / openingViolations）；"
+        "两类问题同时存在时各保留至少一条（各按上限截取、总计最多 3 条）；组关闭或段落不足 2 段时仍统计但不判失败；违规 issue 固定为 warning。"
     )
     out.append(
         "  - 言语行为：优先取该句归属区中带 speechAct 的词（source=verb），否则按引号内标点/疑问词 → 感叹 → 否定 → 默认肯定"
@@ -4402,8 +4660,26 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
     out.append("## 三、实测数据")
     out.append(
         f"- 对白 {stats.get('dialogueCount', 0)} 句 / {stats.get('dialogueChars', 0)} 字；"
-        f"非对白 {stats.get('nonDialogueChars', 0)} 字；词库命中 {stats.get('totalHits', 0)} 处"
+        f"非对白 {stats.get('nonDialogueChars', 0)} 字；词库命中 {stats.get('totalHits', 0)} 处（按词条出现次数计，非字数）"
     )
+    cover_parts = [
+        f"{share.get('label', share.get('key'))} {int(share.get('matchedChars', 0) or 0)}"
+        for share in shares
+        if isinstance(share, dict) and share.get("enabled")
+    ]
+    cover_total = sum(
+        int(share.get("matchedChars", 0) or 0) for share in shares if isinstance(share, dict) and share.get("enabled")
+    )
+    out.append(f"- 要素归属区覆盖字数（配比归一用）：{'、'.join(cover_parts) or '无'}（合计 {cover_total}）")
+    hit_word_chars = _report_hit_word_chars(r)
+    if hit_word_chars:
+        out.append(
+            "- 词库真实命中字数（spans.marks 按字符去重）："
+            + "、".join(f"{ELEMENT_LABELS[key]} {hit_word_chars.get(key, 0)}" for key in ELEMENT_KEYS)
+            + f"（合计 {hit_word_chars.get('total', 0)}）"
+        )
+    else:
+        out.append("- 词库真实命中字数：旧报告未提供 spans.marks，无法重算（上列覆盖字数仅用于配比归一，不等于命中字数）")
     cat_hits = stats.get("categoryHits") if isinstance(stats.get("categoryHits"), dict) else {}
     out.append(
         f"- 词库命中（7 库 / 7 词性：{'、'.join(BUILTIN_WORD_CLASS_LABELS)}）："
@@ -4829,22 +5105,35 @@ def build_markdown(report: Any) -> str:
 
     lines.append("## 二、要素配比")
     lines.append("")
-    lines.append("| 要素 | 目标 | 实测 | 偏差 | 命中字数 | 判定 | 说明 |")
-    lines.append("| --- | ---: | ---: | ---: | ---: | --- | --- |")
+    md_hit = _report_hit_word_chars(report)
+
+    def _md_hit_cell(key: str) -> str:
+        return str(md_hit.get(key, 0)) if md_hit else "—"
+
+    lines.append("| 要素 | 目标 | 实测 | 偏差 | 归属区覆盖字数 | 词库命中字数 | 判定 | 说明 |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |")
     for share in shares:
         if not isinstance(share, dict):
             continue
         if not share.get("enabled"):
             lines.append(
-                f"| {_md_cell(share.get('label', share.get('key')))} | — | — | — | {share.get('matchedChars', 0)} | 未启用 | 未启用 |"
+                f"| {_md_cell(share.get('label', share.get('key')))} | — | — | — | {share.get('matchedChars', 0)} | "
+                f"{_md_hit_cell(share.get('key', ''))} | 未启用 | 未启用 |"
             )
             continue
         diff = int(share.get("diff", 0) or 0)
         diff_text = f"{diff:+d}pp" if diff else "0"
         lines.append(
             f"| {_md_cell(share.get('label', share.get('key')))} | {share.get('target', 0)}% | {share.get('actual', 0)}% | {diff_text} | "
-            f"{share.get('matchedChars', 0)} | {STATUS_LABELS.get(share.get('status'), share.get('status'))} | {_md_cell(share.get('note', ''))} |"
+            f"{share.get('matchedChars', 0)} | {_md_hit_cell(share.get('key', ''))} | "
+            f"{STATUS_LABELS.get(share.get('status'), share.get('status'))} | {_md_cell(share.get('note', ''))} |"
         )
+    lines.append("")
+    lines.append(
+        "> 口径：实测占比按「归属区覆盖字数」归一（引号内对白整段、其余按小句归属），覆盖字数不等于词库命中字数；"
+        "「词库命中字数」为 spans.marks 按字符去重的真实命中字数"
+        + ("；本报告未提供命中明细，无法重算。" if not md_hit else "。")
+    )
     lines.append("")
 
     lines.append("## 三、角色与对白")

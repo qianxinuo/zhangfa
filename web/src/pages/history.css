@@ -354,8 +354,8 @@
 .history-search__clear {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
   border: 0;
   border-radius: 50%;
@@ -385,7 +385,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 36px;
   padding: 0 10px;
   border: 0;
   border-radius: 9px;
@@ -976,6 +976,8 @@
 
 .history-empty--blank .empty-state__title {
   font-size: 25px;
+  /* 窄屏换行时把 9 个字均分，避免“档”孤零零落在第二行。 */
+  text-wrap: balance;
 }
 
 .history-empty--blank .empty-state__desc {
@@ -1203,8 +1205,46 @@
 
   .history-filters {
     width: 100%;
-    overflow-x: auto;
-    flex-wrap: nowrap;
+    /* 五个判定全部换行露出，不再横向滚动藏住“未达标”。 */
+    overflow: visible;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .history-filter {
+    flex: 1 1 30%;
+    justify-content: center;
+    height: auto;
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .history-search {
+    height: 44px;
+  }
+
+  .history-search__clear {
+    width: 32px;
+    height: 32px;
+  }
+
+  .history-card__actions .btn {
+    min-height: 42px;
+  }
+
+  .history-selectbar__all {
+    min-height: 40px;
+  }
+
+  .history-empty--blank .empty-state {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .history-empty__actions .btn {
+    min-height: 44px;
   }
 
   .history-result-bar__sort {
@@ -1362,6 +1402,10 @@
 }
 
 .history-selectbar__all {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 0;
   flex-shrink: 0;
   font-size: 12px;
   font-weight: 600;
@@ -1579,5 +1623,93 @@
 
   .history-confirm__list {
     max-height: 112px;
+  }
+}
+
+/* 极窄视口（如 390px 手机 200% 缩放）：空态标题与按钮不能撑破页面。 */
+@media (max-width: 280px) {
+  .history-empty--blank .empty-state {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .history-empty__ornament {
+    display: none;
+  }
+
+  .history-empty__actions {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .history-empty__actions .btn {
+    width: 100%;
+    justify-content: center;
+    padding-left: 10px;
+    padding-right: 10px;
+    font-size: 12px;
+  }
+
+  .history-empty__tips {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  /* 390px 手机 200% 缩放（约 195 CSS px）：搜索、筛选、排序各占整行，
+     不再把刷新按钮/搜索框挤出页面。 */
+  .history-toolbar {
+    gap: 8px;
+  }
+
+  .history-search {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    padding-left: 10px;
+    padding-right: 6px;
+  }
+
+  .history-toolbar__right {
+    width: 100%;
+    margin-left: 0;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .history-sort {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .history-sort .select {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .history-toolbar__right > .icon-btn {
+    margin-left: auto;
+  }
+
+  .history-filter {
+    flex: 1 1 100%;
+  }
+
+  /* 日期行在 195 CSS px 下允许时间换行，避免“21:33”被卡片右缘裁掉。 */
+  .history-card__date {
+    gap: 6px;
+    padding: 12px 10px 0 16px;
+  }
+
+  .history-card__date-inner {
+    flex-wrap: wrap;
+    gap: 2px 7px;
+  }
+
+  .history-card__circle {
+    display: none;
   }
 }

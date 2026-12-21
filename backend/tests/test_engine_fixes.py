@@ -177,11 +177,11 @@ class VersionAndSceneLexiconTests(StatsConsistencyMixin, unittest.TestCase):
     """ENG-03 + 版本：引擎 / 词库 4.1.0、场景库清退、demo 场景误报消失。"""
 
     def test_engine_and_lexicon_versions_bumped(self):
-        self.assertEqual(engine.ENGINE_VERSION, "4.1.0")
+        self.assertEqual(engine.ENGINE_VERSION, "4.2.0")
         self.assertEqual(lexicon_seed.DEFAULT_LEXICON_VERSION, "4.1.0")
         demo = _demo()
-        self.assertEqual(demo["engineVersion"], "4.1.0")
-        self.assertEqual(demo["meta"]["version"], "4.1.0")
+        self.assertEqual(demo["engineVersion"], "4.2.0")
+        self.assertEqual(demo["meta"]["version"], "4.2.0")
 
     def test_scene_library_is_cleaned_of_pronouns_and_function_words(self):
         retired = set(lexicon_seed.RETIRED_SCENE_WORDS)
@@ -525,8 +525,9 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
     def test_demo_issue_severity_counts_and_language_checks_are_consistent(self):
         demo = _demo()
         counts = self._counts(demo)
-        self.assertEqual((counts.get("error", 0), counts.get("warning", 0), counts.get("info", 0)), (6, 7, 0))
-        self.assertEqual(len(demo["issues"]), 13)
+        # 4.2.0（ENG-10）：句式多样性 3 条（2 pattern 窗口 + 1 opening 窗口）合并为 2 条（pattern 1 + opening 1）。
+        self.assertEqual((counts.get("error", 0), counts.get("warning", 0), counts.get("info", 0)), (6, 6, 0))
+        self.assertEqual(len(demo["issues"]), 12)
         lc = demo["languageChecks"]
         self.assertEqual(len(lc), 6)
         self.assertEqual(Counter(c["status"] for c in lc), {"pass": 3, "fail": 3})
@@ -539,8 +540,8 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
         demo = _demo()
         summary = demo["summary"]
         self.assertIn("《雾港来信》审校得分 77 分，评定为「良好」。", summary)
-        # “6 项错误、7 项提醒”= issues 按严重级计数；“语言校验 3 项未通过”= languageChecks 的 fail 数
-        self.assertIn("共发现 6 项错误、7 项提醒（共 13 项问题）", summary)
+        # “6 项错误、6 项提醒”= issues 按严重级计数；“语言校验 3 项未通过”= languageChecks 的 fail 数
+        self.assertIn("共发现 6 项错误、6 项提醒（共 12 项问题）", summary)
         self.assertIn("语言校验 6 项中 3 项通过、3 项未通过", summary)
         self.assertNotIn("6 项未通过", summary)
         self.assertNotIn("共发现 6 项未通过", summary)
@@ -591,7 +592,7 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
             "- 得分（score）：77 / 100",
             "- 判定（verdict）：良好（verdict: good）",
             "- 总评（summary）：" + demo["summary"],
-            "- 引擎版本（engineVersion）：4.1.0",
+        "- 引擎版本（engineVersion）：4.2.0",
             "- 生成时间（generatedAt）：" + CREATED_AT,
         ):
             self.assertIn(needle, prompt)
@@ -614,7 +615,7 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
         # 与报告 / Markdown 同源
         self.assertIn(demo["summary"], md)
         self.assertIn("77 分 · 良好", md)
-        self.assertIn("引擎 zhangfa-engine v4.1.0", md)
+        self.assertIn("引擎 zhangfa-engine v4.2.0", md)
         self.assertIn("审校时间 " + CREATED_AT, md)
         self.assertIn(demo["summary"], prompt)
         self.assertNotIn("说话人清晰", prompt)

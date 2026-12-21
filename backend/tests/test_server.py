@@ -574,6 +574,14 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(data["reports"], [])
         self.assertEqual(data["meta"]["dataDir"], str(self.data_dir.resolve()))
         self.assertEqual(data["meta"]["version"], APP_VERSION)
+        self.assertEqual(
+            data["meta"]["engineVersion"], ENGINE_VERSION, "bootstrap meta.engineVersion 必须为评分引擎版本"
+        )
+        self.assertEqual(
+            set(data["meta"].keys()),
+            {"dataDir", "lexiconCount", "reportCount", "version", "engineVersion"},
+            "meta 新增 engineVersion；其余键保持不变",
+        )
         self.assertEqual(data["meta"]["reportCount"], 0)
         self.assertEqual(data["meta"]["lexiconCount"], len(lexicon))
         # 默认项目来自 samples；v3 的极性要求与句式多样性缺省自动补齐

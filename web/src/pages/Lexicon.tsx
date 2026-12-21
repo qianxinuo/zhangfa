@@ -151,6 +151,25 @@ const MAX_NOTE = 300;
 const MAX_EXAMPLE = 160;
 const MAX_ENTRIES = 5000;
 
+/**
+ * 词库全量有 2378 条：如果一次性把所有卡片挂进 DOM，筛选 / 搜索 / 排序都要为
+ * 六万多个不可见节点付出代价。这里按「分组首批预算」截断渲染：每个分组默认只
+ * 显示预算均分到的最小一批（2–12 条），总量不超过约 48 张卡；其余词条仍然留在
+ * groups 里，可以通过「显示更多 / 显示本组全部」、搜索、筛选或折叠分组立即到达。
+ * 该截断只影响首屏 DOM，不改变任何筛选、排序、分组与词条数据本身。
+ */
+const GROUP_INITIAL_BUDGET = 48;
+const GROUP_INITIAL_MIN = 2;
+const GROUP_INITIAL_MAX = 12;
+const GROUP_REVEAL_STEP = 8;
+const FLAT_INITIAL_LIMIT = 48;
+const FLAT_REVEAL_STEP = 48;
+/** 删除后「撤销」保持可点的时长：用户要先读完确认弹层、再回到提示条，8 秒偏紧。 */
+const UNDO_WINDOW_MS = 15000;
+
+const groupInitialLimit = (groupCount: number): number =>
+  Math.min(GROUP_INITIAL_MAX, Math.max(GROUP_INITIAL_MIN, Math.floor(GROUP_INITIAL_BUDGET / Math.max(1, groupCount))));
+
 const WORD_COLLATOR = new Intl.Collator('zh-Hans-CN-u-co-pinyin', { sensitivity: 'base', numeric: true });
 
 const TAG_FIELDS: CategoryTagField[] = Array.from(
@@ -868,6 +887,12 @@ export default function Lexicon() {
   const [savingQuick, setSavingQuick] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  /* 删除确认：点击垃圾桶 / 右键删除只打开确认，确认后才真正写入 */
+  const [deleteTarget, setDeleteTarget] = useState<LexiconEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  /* 分批渲染：分组键 -> 当前已展开到的条数；平铺模式单独记 */
+  const [groupLimits, setGroupLimits] = useState<Record<string, number>>({});
+  const [flatLimit, setFlatLimit] = useState(FLAT_INITIAL_LIMIT);
 
   useEffect(() => {
     if (pendingWritesRef.current === 0) desiredRef.current = lexicon;
@@ -966,6 +991,18 @@ export default function Lexicon() {
   const groups = useMemo(() => buildGroups(ordered, effectiveGroupBy), [ordered, effectiveGroupBy]);
   const info = useMemo(() => selectionInfo(selection), [selection]);
 
+  /* 首屏实际渲染的卡片数（已折叠的分组不计），用于结果栏的「已显示 X / Y 条」 */
+  const groupInitial = groupInitialLimit(groups?.length ?? 0);
+  let visibleCount = 0;
+  if (groups) {
+    for (const group of groups) {
+      if (collapsedGroups.has(group.key)) continue;
+      visibleCount += Math.min(group.items.length, groupLimits[group.key] ?? groupInitial);
+    }
+  } else {
+    visibleCount = Math.min(ordered.length, flatLimit);
+  }
+
   const totalCount = viewLexicon.length;
   const customCount = useMemo(() => viewLexicon.filter((entry) => !entry.builtin).length, [viewLexicon]);
   const builtinCount = totalCount - customCount;
@@ -1049,6 +1086,35 @@ export default function Lexicon() {
     setCollapsedGroups(new Set());
   }, [selectionKey, effectiveGroupBy, query, polarityFilter]);
 
+  /* 视图、搜索、筛选、排序变化后，分批预算回到首屏值（与折叠状态一起「回顶」） */
+  useEffect(() => {
+    setGroupLimits({});
+    setFlatLimit(FLAT_INITIAL_LIMIT);
+  }, [selectionKey, effectiveGroupBy, query, polarityFilter, sort]);
+
+  /* 新增 / 编辑 / 撤销后 flash 的词条必须真的可见：若被截断在首批之外，把所在分组
+     或平铺列表扩到能包容它。展开分组由各操作自己的 ensureGroupOpen 负责。 */
+  useEffect(() => {
+    if (!flashId) return;
+    if (groups) {
+      for (const group of groups) {
+        const index = group.items.findIndex((item) => item.id === flashId);
+        if (index === -1) continue;
+        const currentLimit = groupLimits[group.key] ?? groupInitial;
+        if (index >= currentLimit) {
+          setGroupLimits((prev) => ({
+            ...prev,
+            [group.key]: Math.max(prev[group.key] ?? groupInitial, index + 1),
+          }));
+        }
+        break;
+      }
+    } else {
+      const index = ordered.findIndex((item) => item.id === flashId);
+      if (index >= flatLimit) setFlatLimit(index + 1);
+    }
+  }, [flashId, groups, ordered, groupInitial, groupLimits, flatLimit]);
+
   useEffect(() => {
     if (!polarityGroupingAvailable && groupBy === 'polarity') setGroupBy('tag');
   }, [polarityGroupingAvailable, groupBy]);
@@ -1086,6 +1152,27 @@ export default function Lexicon() {
     setCollapsedGroups(new Set());
   }, []);
 
+  /* 分批显示：显示更多时默认多给 8 条（标签视图首屏只有 2 条，8 条更接近一屏）；
+     也可以一次把本组 / 平铺列表全部展开，供需要通读的用户使用。 */
+  const revealGroupMore = (key: string, total: number) => {
+    setGroupLimits((prev) => {
+      const base = prev[key] ?? groupInitial;
+      return { ...prev, [key]: Math.min(total, base + Math.max(groupInitial, GROUP_REVEAL_STEP)) };
+    });
+  };
+
+  const revealGroupAll = (key: string, total: number) => {
+    setGroupLimits((prev) => ({ ...prev, [key]: total }));
+  };
+
+  const revealFlatMore = () => {
+    setFlatLimit((prev) => Math.min(ordered.length, prev + FLAT_REVEAL_STEP));
+  };
+
+  const revealFlatAll = () => {
+    setFlatLimit(ordered.length);
+  };
+
   const closeMenu = useCallback(() => setMenu(null), []);
 
   /* ---------------------------------------------------------------- */
@@ -1117,25 +1204,43 @@ export default function Lexicon() {
     if (insertAt === null) insertAt = Math.min(Math.max(index, 0), current.length);
     const next = [...current.slice(0, insertAt), entry, ...current.slice(insertAt)];
     void writeLexicon(next, `已恢复「${entry.word}」。`).then((ok) => {
-      if (ok) flashCard(entry.id, true);
+      if (ok) {
+        ensureGroupOpen(entry);
+        flashCard(entry.id, true);
+      }
     });
   };
 
-  const handleDelete = (entry: LexiconEntry) => {
+  /* 删除第一步：只记录目标并打开确认弹层；垃圾桶按钮、右键菜单走同一条路径。 */
+  const requestDelete = (entry: LexiconEntry) => {
+    if (deleting) return;
+    setDeleteTarget(entry);
+  };
+
+  /* 删除第二步：用户在确认弹层点「确认删除」后才写入；提示条上的「撤销」保留 15 秒。 */
+  const confirmDelete = async () => {
+    const target = deleteTarget;
+    if (!target || deleting) return;
     const current = desiredRef.current;
-    const index = current.findIndex((item) => item.id === entry.id);
-    if (index === -1) return;
+    const index = current.findIndex((item) => item.id === target.id);
+    if (index === -1) {
+      setDeleteTarget(null);
+      toast('该词条已不在词库中。', { tone: 'error' });
+      return;
+    }
     const snapshot = current[index];
     const prevId = index > 0 ? current[index - 1].id : null;
     const nextId = index < current.length - 1 ? current[index + 1].id : null;
-    const next = current.filter((item) => item.id !== entry.id);
-    void writeLexicon(next, '').then((ok) => {
-      if (!ok) return;
-      toast(`已删除「${snapshot.word}」。`, {
-        tone: 'success',
-        duration: 8000,
-        action: { label: '撤销', onClick: () => undoDelete(snapshot, index, prevId, nextId) },
-      });
+    const next = current.filter((item) => item.id !== target.id);
+    setDeleting(true);
+    const ok = await writeLexicon(next, '');
+    setDeleting(false);
+    if (!ok) return;
+    setDeleteTarget(null);
+    toast(`已删除「${snapshot.word}」。`, {
+      tone: 'success',
+      duration: UNDO_WINDOW_MS,
+      action: { label: '撤销', onClick: () => undoDelete(snapshot, index, prevId, nextId) },
     });
   };
 
@@ -1742,9 +1847,9 @@ export default function Lexicon() {
       key: 'delete',
       label: '删除词条',
       icon: <Trash2 size={15} aria-hidden="true" />,
-      hint: '可撤销',
+      hint: '需确认 · 可撤销',
       danger: true,
-      onClick: () => handleDelete(menuEntry),
+      onClick: () => requestDelete(menuEntry),
     });
   }
 
@@ -1805,7 +1910,7 @@ export default function Lexicon() {
       key={entry.id}
       entry={entry}
       flash={flashId === entry.id}
-      onDelete={handleDelete}
+      onDelete={requestDelete}
       onMore={openCardMenu}
       onContextMenu={handleCardContextMenu}
       onQuick={openQuick}
@@ -1891,6 +1996,10 @@ export default function Lexicon() {
       <div className="lex-groups">
         {groups.map((group, index) => {
           const open = !collapsedGroups.has(group.key);
+          const limit = groupLimits[group.key] ?? groupInitial;
+          const shown = Math.min(group.items.length, limit);
+          const remaining = group.items.length - shown;
+          const step = Math.min(remaining, Math.max(groupInitial, GROUP_REVEAL_STEP));
           return (
             <section className="lex-group" key={group.key} data-group={group.key}>
               <h3 className="lex-group__heading">
@@ -1913,9 +2022,36 @@ export default function Lexicon() {
                 </button>
               </h3>
               {open && (
-                <div className="lex-grid" id={`lex-group-${index}`}>
-                  {group.items.map(renderCard)}
-                </div>
+                <>
+                  <div className="lex-grid" id={`lex-group-${index}`}>
+                    {group.items.slice(0, shown).map(renderCard)}
+                  </div>
+                  {remaining > 0 && (
+                    <div className="lex-group__foot" data-group-foot={group.key}>
+                      <span className="lex-group__progress">
+                        已显示 <b className="num">{shown}</b> / {group.items.length} 条
+                      </span>
+                      <div className="lex-group__actions">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="lex-group__more"
+                          onClick={() => revealGroupMore(group.key, group.items.length)}
+                        >
+                          显示更多（再 {step} 条）
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="lex-group__all"
+                          onClick={() => revealGroupAll(group.key, group.items.length)}
+                        >
+                          显示本组全部
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </section>
           );
@@ -1923,7 +2059,28 @@ export default function Lexicon() {
       </div>
     );
   } else {
-    content = <div className="lex-grid lex-grid--flat">{ordered.map(renderCard)}</div>;
+    const flatShown = Math.min(ordered.length, flatLimit);
+    const flatStep = Math.min(FLAT_REVEAL_STEP, ordered.length - flatShown);
+    content = (
+      <>
+        <div className="lex-grid lex-grid--flat">{ordered.slice(0, flatShown).map(renderCard)}</div>
+        {flatShown < ordered.length && (
+          <div className="lex-group__foot lex-group__foot--flat">
+            <span className="lex-group__progress">
+              已显示 <b className="num">{flatShown}</b> / {ordered.length} 条
+            </span>
+            <div className="lex-group__actions">
+              <Button variant="ghost" size="sm" className="lex-flat__more" onClick={revealFlatMore}>
+                显示更多（再 {flatStep} 条）
+              </Button>
+              <Button variant="ghost" size="sm" className="lex-flat__all" onClick={revealFlatAll}>
+                显示全部
+              </Button>
+            </div>
+          </div>
+        )}
+      </>
+    );
   }
 
   const isSpeechForm = form.category === 'action' || form.category === 'expression';
@@ -2433,6 +2590,14 @@ export default function Lexicon() {
               <span className="lex-resultbar__count">
                 <b className="num">{ordered.length}</b> 条可阅
               </span>
+              {visibleCount < ordered.length && (
+                <span
+                  className="lex-resultbar__shown"
+                  title="为保持页面流畅，词条分批显示；可用分组、搜索、筛选或底部的「显示更多」查看其余词条。"
+                >
+                  已显示 <b className="num">{visibleCount}</b> / {ordered.length} 条
+                </span>
+              )}
               {isFiltered && scoped.length > 0 && (
                 <span className="lex-resultbar__filtered">已筛选 · 本视图共 {scoped.length} 条</span>
               )}
@@ -2993,6 +3158,32 @@ export default function Lexicon() {
             </p>
             <p>此操作不可撤销。若只是想撤回个别改动，请先取消；单个词条的删除可在提示条里点「撤销」找回。</p>
           </div>
+        }
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="删除词条？"
+        tone="danger"
+        confirmLabel="确认删除"
+        cancelLabel="取消"
+        loading={deleting}
+        icon={<Trash2 size={20} aria-hidden="true" />}
+        onConfirm={() => {
+          void confirmDelete();
+        }}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        description={
+          deleteTarget ? (
+            <div className="lex-delete-confirm">
+              <p>
+                确定要删除「<b>{deleteTarget.word}</b>」吗？删除后 15 秒内，可点提示条上的「撤销」恢复原位置。
+              </p>
+              <p>若只是标签或例句填错，请取消后从词条的「⋯」菜单选择编辑。</p>
+            </div>
+          ) : null
         }
       />
     </div>

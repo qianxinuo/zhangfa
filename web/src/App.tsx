@@ -12,7 +12,7 @@ import {
   RefreshCw,
   ScrollText,
 } from 'lucide-react';
-import { useApp, type AppView } from './lib/app-context';
+import { ToastViewport, useApp, type AppView } from './lib/app-context';
 import { VIEW_META } from './lib/constants';
 import { api } from './lib/api';
 import { todayLabel } from './lib/utils';
@@ -151,6 +151,39 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <div className="app-main">
+        <header className="topbar">
+          <div className="topbar__left">
+            <div className="topbar__path">
+              <span>章法</span>
+              <ChevronRight size={12} aria-hidden="true" />
+              <strong>{viewMeta.label}</strong>
+              <span className="topbar__dot" aria-hidden="true" />
+              <span className="topbar__eyebrow">{viewMeta.eyebrow}</span>
+            </div>
+          </div>
+          <div className="topbar__right">
+            <SaveIndicator />
+            <span className="topbar__dot" aria-hidden="true" />
+            <span className="topbar__date">
+              <Clock3 size={12} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} aria-hidden="true" />
+              {todayLabel()}
+            </span>
+          </div>
+        </header>
+
+        <ToastViewport />
+
+        <main ref={scrollRef} className="page-scroll" id="main-content">
+          <div className="page-container">
+            {view === 'workbench' && <Workbench />}
+            {view === 'report' && <Report />}
+            {view === 'lexicon' && <Lexicon />}
+            {view === 'history' && <History />}
+          </div>
+        </main>
+      </div>
+
       <aside className="sidebar" aria-label="章法导航">
         <div className="sidebar__brand">
           <div className="brand-seal" aria-hidden="true">
@@ -227,37 +260,6 @@ export default function App() {
           </button>
         </div>
       </aside>
-
-      <div className="app-main">
-        <header className="topbar">
-          <div className="topbar__left">
-            <div className="topbar__path">
-              <span>章法</span>
-              <ChevronRight size={12} aria-hidden="true" />
-              <strong>{viewMeta.label}</strong>
-              <span className="topbar__dot" aria-hidden="true" />
-              <span className="topbar__eyebrow">{viewMeta.eyebrow}</span>
-            </div>
-          </div>
-          <div className="topbar__right">
-            <SaveIndicator />
-            <span className="topbar__dot" aria-hidden="true" />
-            <span className="topbar__date">
-              <Clock3 size={12} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} aria-hidden="true" />
-              {todayLabel()}
-            </span>
-          </div>
-        </header>
-
-        <main ref={scrollRef} className="page-scroll" id="main-content">
-          <div className="page-container">
-            {view === 'workbench' && <Workbench />}
-            {view === 'report' && <Report />}
-            {view === 'lexicon' && <Lexicon />}
-            {view === 'history' && <History />}
-          </div>
-        </main>
-      </div>
     </div>
   );
 }

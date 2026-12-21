@@ -57,6 +57,8 @@ REPORT_KEYS = {
     "paragraphCount",
     "stats",
     "shares",
+    # 4.2.0（ENG-09）：词库真实命中字数（与 shares[].matchedChars 归属区覆盖字数区分）。
+    "hitWordChars",
     "characters",
     "ruleChecks",
     "languageChecks",
@@ -901,8 +903,8 @@ class EngineTestCase(unittest.TestCase):
         self.assertEqual(report["chapterLabel"], "第一章 · 潮声")
         self.assertEqual(report["articleSnapshot"], sample_article())
         self.assertEqual(report["meta"]["engine"], "zhangfa-engine")
-        self.assertEqual(report["meta"]["version"], "4.1.0")
-        self.assertEqual(report["engineVersion"], "4.1.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
+        self.assertEqual(report["engineVersion"], "4.2.0")
         self.assertEqual(report["generatedAt"], "2026-01-02T03:04:05")
         self.assertTrue(report["meta"]["methodNote"])
         self.assertIsInstance(report["score"], int)
@@ -970,7 +972,7 @@ class EngineTestCase(unittest.TestCase):
             "语境敏感",
             "7 库 / 7 词性",
             "## 报告元信息",
-            "引擎版本（engineVersion）：4.1.0",
+            "引擎版本（engineVersion）：4.2.0",
             "生成时间（generatedAt）：2026-01-02T03:04:05",
             "## 一、作品信息",
             "## 四、待改进问题",
@@ -1027,9 +1029,10 @@ class EngineTestCase(unittest.TestCase):
         self.assertLessEqual(report["score"], 85)
         self.assertEqual(report["verdict"], "good")
         self.assertEqual(report["verdictLabel"], "良好")
-        self.assertEqual(len(report["issues"]), 13)
+        # 4.2.0（ENG-10）：同一 pattern 的 9 个滑窗违规合并为 1 条 issue，句式多样性 issue 3 → 2 条，总 issue 13 → 12。
+        self.assertEqual(len(report["issues"]), 12)
         self.assertEqual(sum(1 for i in report["issues"] if i["severity"] == "error"), 6)
-        self.assertEqual(sum(1 for i in report["issues"] if i["severity"] == "warning"), 7)
+        self.assertEqual(sum(1 for i in report["issues"] if i["severity"] == "warning"), 6)
         self.assertEqual(
             [(i["code"], i["severity"]) for i in report["issues"]],
             [
@@ -1040,7 +1043,6 @@ class EngineTestCase(unittest.TestCase):
                 ("polarity_scene", "error"),
                 ("polarity_scene", "error"),
                 ("sentiment_share", "warning"),
-                ("sentence_diversity", "warning"),
                 ("sentence_diversity", "warning"),
                 ("sentence_diversity", "warning"),
                 ("name_tag", "warning"),
@@ -1057,21 +1059,27 @@ class EngineTestCase(unittest.TestCase):
         for issue in report["issues"]:
             self.assertTrue(issue["id"] and issue["title"] and issue["detail"] and issue["suggestion"])
             self.assertIn(issue["severity"], ("error", "warning", "info"))
-        # 句式多样性 issue 固定 warning，最多 3 条，且都指向违规窗口。
+        # 句式多样性 issue 固定 warning：pattern 的 9 个窗口合并为 1 条，opening 的 11 个窗口合并为 1 条。
         diversity_issues = [i for i in report["issues"] if i["code"] == "sentence_diversity"]
-        self.assertEqual(len(diversity_issues), 3)
+        self.assertEqual(len(diversity_issues), 2)
         self.assertTrue(all(i["severity"] == "warning" for i in diversity_issues))
-        self.assertEqual([i["paragraphIndex"] for i in diversity_issues], [2, 3, 1])
+        self.assertEqual([i["paragraphIndex"] for i in diversity_issues], [2, 1])
         self.assertEqual(
             [i["title"] for i in diversity_issues],
             [
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「人物/代词开头式」在 5 段内出现 3 次",
+                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 9 个窗口 / 涉及 12 句）",
+                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次（命中 11 个窗口 / 涉及 15 段）",
             ],
         )
+        self.assertEqual([(i["windowCount"], i["lineCount"]) for i in diversity_issues], [(9, 12), (11, 15)])
+        # 合并保留原始逐窗明细，且 detail/title 给出汇总口径。
+        self.assertEqual(len(report["sentenceDiversity"]["patternViolations"]), 9)
+        self.assertEqual(len(report["sentenceDiversity"]["openingViolations"]), 11)
+        self.assertIn("共命中 9 个违规窗口，涉及第 1–12 句对白，单窗最多重复 5 次", diversity_issues[0]["detail"])
+        self.assertIn("共命中 11 个违规窗口，涉及第 2–16 段，单窗最多出现 5 次", diversity_issues[1]["detail"])
+        self.assertIn("逐窗：第 1–5 句（5 次）", diversity_issues[0]["detail"])
         # 句首锚点 issue 来自段落窗口，无对白 start/end。
-        self.assertEqual([(i.get("start"), i.get("end")) for i in diversity_issues], [(27, 75), (12, 73), (None, None)])
+        self.assertEqual([(i.get("start"), i.get("end")) for i in diversity_issues], [(27, 75), (None, None)])
 
         # 配比：目标贴近实测（±5pp），合计 100，全部 pass。
         target = {"dialogue": 55, "narration": 15, "action": 15, "modality": 6, "scene": 9}
@@ -1270,7 +1278,8 @@ class EngineTestCase(unittest.TestCase):
         self.assertTrue(report["summary"])
         self.assertIn("77", report["summary"])
         # v4.1（ENG-06）：summary 区分「错误/提醒」与「语言校验未通过」两个口径。
-        self.assertIn("6 项错误、7 项提醒", report["summary"])
+        # 4.2.0（ENG-10）：句式多样性 issues 3 → 2，提醒数 7 → 6。
+        self.assertIn("6 项错误、6 项提醒（共 12 项问题）", report["summary"])
         self.assertIn("语言校验 6 项中 3 项通过、3 项未通过", report["summary"])
 
 
@@ -1603,13 +1612,12 @@ class EngineV2TestCase(unittest.TestCase):
                 ("sentiment_share", "warning"),
                 ("sentence_diversity", "warning"),
                 ("sentence_diversity", "warning"),
-                ("sentence_diversity", "warning"),
                 ("name_tag", "warning"),
                 ("attach_action", "warning"),
                 ("attach_adjective", "warning"),
             ],
         )
-        # 句式多样性 issue 上限 3 条：9 个 pattern 窗口 + 11 个 opening 窗口 = 20 条违规。
+        # 4.2.0（ENG-10）：9 个 pattern 窗口合并为 1 条、11 个 opening 窗口合并为 1 条；逐窗违规仍保留 20 条。
         diversity = report["sentenceDiversity"]
         self.assertEqual(
             (diversity["enabled"], diversity["status"], diversity["totalLines"], diversity["maxRepeat"]),
@@ -1622,7 +1630,7 @@ class EngineV2TestCase(unittest.TestCase):
         self.assertEqual((len(polarity["characters"]), len(polarity["scenes"])), (2, 2))
         self.assertTrue(all(g["status"] == "fail" for g in polarity["characters"] + polarity["scenes"]))
         self.assertFalse(self.v2_euro_issues(report))
-        self.assertEqual(report["meta"]["version"], "4.1.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
 
     # -- C1 词性占比 ------------------------------------------------------------
     def test_v2_03_sentiment_three_states(self):
@@ -2444,13 +2452,12 @@ class EngineV2TestCase(unittest.TestCase):
                 "sentiment_share",
                 "sentence_diversity",
                 "sentence_diversity",
-                "sentence_diversity",
                 "name_tag",
                 "attach_action",
                 "attach_adjective",
             ],
         )
-        self.assertEqual(report["meta"]["version"], "4.1.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
         self.assertEqual(
             (report["polarityCheck"]["enabled"], report["polarityCheck"]["status"]),
             (True, "fail"),
@@ -3236,7 +3243,7 @@ class EngineV3TestCase(unittest.TestCase):
         self.assertEqual(div5["violations"][0]["windowSize"], 5)
         self.assertEqual(
             div5["detail"],
-            "共 5 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 1 条违规（详见 issues，最多列 3 条）；"
+            "共 5 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 1 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
             "句首锚点：1/6 段以人物名或人称代词开头；5 段窗口内人物/代词开头均不超过 2 次。",
         )
         self.assertEqual([check["key"] for check in five["languageChecks"] if check["enabled"]], ["sentiment_share", "europeanized", "polarity", "sentence_diversity"])
@@ -3253,20 +3260,24 @@ class EngineV3TestCase(unittest.TestCase):
         )
         self.assertEqual(
             div8["detail"],
-            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 条违规（详见 issues，最多列 3 条）；"
+            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
             "句首锚点：1/9 段以人物名或人称代词开头；5 段窗口内人物/代词开头均不超过 2 次。",
         )
         self.assertEqual((div8["totalParagraphs"], div8["personOpeningCount"]), (9, 1))
         self.assertEqual(len(div8["patternViolations"]), 4)
         self.assertEqual(div8["openingViolations"], [])
         sentence_issues = _v3_issue_rows(eight, "sentence_diversity")
-        self.assertEqual(len(sentence_issues), 3)
+        # 4.2.0（ENG-10）：4 个滑窗违规合并为 1 条 issue（不再按窗口逐条出 3 条）。
+        self.assertEqual(len(sentence_issues), 1)
         self.assertTrue(all(issue["severity"] == "warning" for issue in sentence_issues))
-        self.assertEqual([issue["paragraphIndex"] for issue in sentence_issues], [1, 2, 3])
+        self.assertEqual([issue["paragraphIndex"] for issue in sentence_issues], [1])
         self.assertEqual(_v3_language(eight, "sentence_diversity")["status"], "fail")
         self.assertEqual(_v3_language(eight, "sentence_diversity")["enabled"], True)
         self.assertTrue(sentence_issues[0]["title"].startswith("句式多样性不足：「名前 · 仅标名式」在 5 句内重复 5 次"))
-        self.assertIn("涉及第 1、2、3、4、5 句对白", sentence_issues[0]["detail"])
+        self.assertEqual((sentence_issues[0]["windowCount"], sentence_issues[0]["lineCount"]), (4, 8))
+        self.assertIn("（命中 4 个窗口 / 涉及 8 句）", sentence_issues[0]["title"])
+        self.assertIn("共命中 4 个违规窗口，涉及第 1–8 句对白，单窗最多重复 5 次", sentence_issues[0]["detail"])
+        self.assertEqual(len(div8["patternGroups"]), 1)
 
         # 短文本 + 自定义窗口：2 句 < 窗口 3，按实际 2 句为唯一窗口，上限 1 → 1 条违规。
         short = run(2, {"enabled": True, "windowSize": 3, "maxRepeat": 1})
@@ -3430,18 +3441,24 @@ class EngineV3TestCase(unittest.TestCase):
         self.assertEqual(
             div["detail"],
             "共 3 句对白、3 种句式；对白不足 5 句，按实际 3 句为一个窗口检查，未发现同一句式超过 2 次；"
-            "句首锚点：4/9 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 2 条违规。",
+            "句首锚点：4/9 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 2 个违规窗口，合并为 1 条问题。",
         )
         sentence_issues = _v3_issue_rows(report, "sentence_diversity")
-        self.assertEqual(len(sentence_issues), 2)
-        self.assertEqual([issue["paragraphIndex"] for issue in sentence_issues], [0, 1])
+        # 4.2.0（ENG-10）：2 个 opening 滑窗违规合并为 1 条 issue。
+        self.assertEqual(len(sentence_issues), 1)
+        self.assertEqual([issue["paragraphIndex"] for issue in sentence_issues], [0])
         self.assertTrue(all(issue["severity"] == "warning" for issue in sentence_issues))
         self.assertTrue(all("startIndex" not in issue and "endIndex" not in issue for issue in sentence_issues))
         self.assertTrue(
-            all(issue["title"] == "句式多样性不足：「人物/代词开头式」在 5 段内出现 3 次" for issue in sentence_issues)
+            all(
+                issue["title"] == "句式多样性不足：「人物/代词开头式」在 5 段内出现 3 次（命中 2 个窗口 / 涉及 6 段）"
+                for issue in sentence_issues
+            )
         )
         self.assertIn("第 1–5 段（5 段窗口）中人物名/人称代词开头出现 3 次，超过上限 2 次", sentence_issues[0]["detail"])
-        self.assertIn("涉及第 1、2、3、4、5 段；人物/代词开头合计 3 段", sentence_issues[0]["detail"])
+        self.assertEqual((sentence_issues[0]["windowCount"], sentence_issues[0]["lineCount"]), (2, 6))
+        self.assertIn("共命中 2 个违规窗口，涉及第 1–6 段，单窗最多出现 3 次", sentence_issues[0]["detail"])
+        self.assertIn("逐窗：第 1–5 段（3 次）、第 2–6 段（3 次）。", sentence_issues[0]["detail"])
         self.assertIn("打破人物/代词开头", sentence_issues[0]["suggestion"])
         self.assertEqual(sentence_issues[0]["excerpt"], report["paragraphs"][0]["text"])
         self.assertEqual(_v3_language(report, "polarity")["status"], "fail")
@@ -3839,11 +3856,12 @@ class EngineV3TestCase(unittest.TestCase):
         warn_issues = [issue for issue in warn_report["issues"] if issue["code"].startswith("polarity_")]
         self.assertEqual([(issue["code"], issue["severity"]) for issue in warn_issues], [("polarity_character", "warning"), ("polarity_scene", "warning")])
 
-        # 句式多样性：检查 status=fail（风格提醒），但 issue 固定 warning，最多 3 条；关开关后消失。
+        # 句式多样性：检查 status=fail（风格提醒），但 issue 固定 warning；4.2.0（ENG-10）起同组合并为 1 条；关开关后消失。
         eight = reports["diversity-8"]
         self.assertEqual(eight["sentenceDiversity"]["status"], "fail")
         diversity_issues = _v3_issue_rows(eight, "sentence_diversity")
-        self.assertEqual(len(diversity_issues), 3)
+        self.assertEqual(len(diversity_issues), 1)
+        self.assertEqual((diversity_issues[0]["windowCount"], diversity_issues[0]["lineCount"]), (4, 8))
         self.assertTrue(all(issue["severity"] == "warning" for issue in diversity_issues))
         self.assertEqual(len(eight["sentenceDiversity"]["violations"]), 4)
         self.assertEqual(_expected_stats(eight), {"pass": 5, "warn": 0, "fail": 1})
@@ -3870,7 +3888,7 @@ class EngineV3TestCase(unittest.TestCase):
             report_id="rep_v3_md",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.1.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
         self.assertEqual(report["meta"]["engine"], "zhangfa-engine")
         method_note = report["meta"]["methodNote"]
         for needle in (
@@ -3969,14 +3987,17 @@ class EngineV3TestCase(unittest.TestCase):
             "source=verb",
             "source=punctuation 或 default",
             "句式多样性：",
-            "状态：已启用；判定 未通过；共 13 句对白、2 种句式；5 句滑窗内同一句式超过 2 次，命中 9 条违规",
+            "状态：已启用；判定 未通过；共 13 句对白、2 种句式；5 句滑窗内同一句式超过 2 次，命中 9 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；句首锚点：12/16 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 11 个违规窗口，合并为 1 条问题。",
             "第 1–5 句（5 句窗口）中「名前 · 动作/神态+形容词式」出现 5 次，超过上限 2 次",
+            "共命中 9 个违规窗口，涉及第 1–12 句对白，单窗最多重复 5 次",
+            "共命中 11 个违规窗口，涉及第 2–16 段，单窗最多出现 5 次",
             "  - 句首锚点（共 16 段，人物/代词开头 12 段）：人物名开头 12 段（第 4、5、6、7、8、9、10、11、12、13、14、16 段）、人称代词开头 0 段、引号开头 1 段（第 15 段）、其他开头 3 段（第 1、2、3 段）",
             "    - [句首锚点] 第 2–6 段（5 段窗口）中人物名/人称代词开头出现 3 次，超过上限 2 次。",
             "句首「其他开头（身）」",
             "句首「人物名开头（林夏）」",
             "句首「引号开头（“）」",
-            "句式多样性不足：「人物/代词开头式」在 5 段内出现 3 次",
+            "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次（命中 11 个窗口 / 涉及 15 段）",
+            "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 9 个窗口 / 涉及 12 句）",
             "打破人物/代词开头",
             "言语行为与句式（逐句）：",
             "分布：疑问 4 句、肯定 3 句、否定 6 句、感叹 0 句；来源：归属动词 1、标点/疑问词 9、默认 3",
@@ -4011,7 +4032,7 @@ class EngineV3TestCase(unittest.TestCase):
             report_id="rep_v3_demo",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.1.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
         self.assertEqual((report["score"], report["verdict"], report["verdictLabel"]), (77, "good", "良好"))
         self.assertTrue(75 <= report["score"] < 88)
         self.assertEqual(report["stats"]["pass"], 10)
@@ -4093,8 +4114,8 @@ class EngineV3TestCase(unittest.TestCase):
         )
         self.assertEqual(
             diversity["detail"],
-            "共 13 句对白、2 种句式；5 句滑窗内同一句式超过 2 次，命中 9 条违规（详见 issues，最多列 3 条）；"
-            "句首锚点：12/16 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 11 条违规。",
+            "共 13 句对白、2 种句式；5 句滑窗内同一句式超过 2 次，命中 9 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
+            "句首锚点：12/16 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 11 个违规窗口，合并为 1 条问题。",
         )
         self.assertEqual(
             [v["startIndex"] for v in diversity["openingViolations"]],
@@ -4106,10 +4127,10 @@ class EngineV3TestCase(unittest.TestCase):
              (5, 2, "person"), (5, 2, "person"), (5, 2, "person"), (5, 2, "person"), (4, 2, "person"),
              (4, 2, "person")],
         )
-        self.assertEqual(len(_v3_issue_rows(report, "sentence_diversity")), 3)
+        self.assertEqual(len(_v3_issue_rows(report, "sentence_diversity")), 2)
         self.assertEqual(
             [(issue["paragraphIndex"], "startIndex" in issue) for issue in _v3_issue_rows(report, "sentence_diversity")],
-            [(2, False), (3, False), (1, False)],
+            [(2, False), (1, False)],
         )
         demo_lines = report["dialogueLines"]
         self.assertEqual(
@@ -4132,7 +4153,7 @@ class EngineV3TestCase(unittest.TestCase):
                 "sentiment_share": 3,
                 "polarity_character": 2,
                 "polarity_scene": 2,
-                "sentence_diversity": 3,
+                "sentence_diversity": 2,
                 "name_tag": 1,
                 "attach_action": 1,
                 "attach_adjective": 1,
@@ -4253,7 +4274,7 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(
             out["detail"],
             "未检测到对白，无句式可分析；句首锚点：3/5 段以人物名或人称代词开头；"
-            "5 段窗口内人物/代词开头超过 2 次，命中 1 条违规。",
+            "5 段窗口内人物/代词开头超过 2 次，命中 1 个违规窗口，合并为 1 条问题。",
         )
 
         # 总段数 4 < windowSize 5：以实际 4 段为唯一窗口
@@ -4275,7 +4296,7 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(
             four["detail"],
             "未检测到对白，无句式可分析；句首锚点：3/4 段以人物名或人称代词开头；"
-            "段落不足 5 段，按实际 4 段为一个窗口检查，人物/代词开头超过 2 次，命中 1 条违规。",
+            "段落不足 5 段，按实际 4 段为一个窗口检查，人物/代词开头超过 2 次，命中 1 个违规窗口，合并为 1 条问题。",
         )
 
         # 8 段滑窗：只有 [0..4] 与 [1..5] 的 人物/代词 开头数超过 2
@@ -4316,7 +4337,7 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(
             spread["detail"],
             "未检测到对白，无句式可分析；句首锚点：4/8 段以人物名或人称代词开头；"
-            "5 段窗口内人物/代词开头超过 2 次，命中 2 条违规。",
+            "5 段窗口内人物/代词开头超过 2 次，命中 2 个违规窗口，合并为 1 条问题。",
         )
 
         # 引号 / 其他 开头不计入人物/代词开头式
@@ -4364,7 +4385,7 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(
             clamped["detail"],
             "未检测到对白，无句式可分析；句首锚点：3/3 段以人物名或人称代词开头；"
-            "3 段窗口内人物/代词开头超过 2 次，命中 1 条违规。",
+            "3 段窗口内人物/代词开头超过 2 次，命中 1 个违规窗口，合并为 1 条问题。",
         )
         # 8 段分散锚点在 window=3/limit=2 下不违规（每 3 段窗口最多 2 段人物/代词开头）
         looser = engine._build_sentence_diversity([], raw, paragraphs=eight, names=names)
@@ -4824,28 +4845,30 @@ class EngineV4TestCase(unittest.TestCase):
         )
         self.assertEqual(
             sd["detail"],
-            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 条违规（详见 issues，最多列 3 条）；"
-            "句首锚点：8/8 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 4 条违规。",
+            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
+            "句首锚点：8/8 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 4 个违规窗口，合并为 1 条问题。",
         )
 
         sd_issues = _v3_issue_rows(report, "sentence_diversity")
-        self.assertEqual(len(sd_issues), 3)
+        # 4.2.0（ENG-10）：pattern 4 窗合并为 1 条 + opening 4 窗合并为 1 条。
+        self.assertEqual(len(sd_issues), 2)
         self.assertEqual(
             [i["title"] for i in sd_issues],
             [
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次",
+                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 4 个窗口 / 涉及 8 句）",
+                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次（命中 4 个窗口 / 涉及 8 段）",
             ],
         )
-        self.assertEqual([i["severity"] for i in sd_issues], ["warning"] * 3)
-        self.assertEqual([i["paragraphIndex"] for i in sd_issues], [0, 1, 0])
-        self.assertEqual([("start" in i, "end" in i) for i in sd_issues], [(True, True), (True, True), (False, False)])
-        opening_issue = sd_issues[2]
+        self.assertEqual([i["severity"] for i in sd_issues], ["warning"] * 2)
+        self.assertEqual([i["paragraphIndex"] for i in sd_issues], [0, 0])
+        self.assertEqual([("start" in i, "end" in i) for i in sd_issues], [(True, True), (False, False)])
+        self.assertEqual([(i["windowCount"], i["lineCount"]) for i in sd_issues], [(4, 8), (4, 8)])
+        opening_issue = sd_issues[1]
         self.assertEqual(
             opening_issue["detail"],
             "第 1–5 段（5 段窗口）中人物名/人称代词开头出现 5 次，超过上限 2 次。"
-            "（上限 2 次，涉及第 1、2、3、4、5 段；人物/代词开头合计 5 段）",
+            "5 段滑窗内人物名/人称代词开头超过上限 2 次：共命中 4 个违规窗口，涉及第 1–8 段，单窗最多出现 5 次。"
+            "逐窗：第 1–5 段（5 次）、第 2–6 段（5 次）、第 3–7 段（5 次）、第 4–8 段（5 次）。",
         )
         self.assertIn("打破人物/代词开头", opening_issue["suggestion"])
         self.assertIn("环境、动作、声音或引语起句", opening_issue["suggestion"])
@@ -4881,22 +4904,23 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(len(sd["violations"]), 12)
         self.assertEqual(
             sd["detail"],
-            "共 8 句对白、1 种句式；3 句滑窗内同一句式超过 2 次，命中 6 条违规（详见 issues，最多列 3 条）；"
-            "句首锚点：8/8 段以人物名或人称代词开头；3 段窗口内人物/代词开头超过 2 次，命中 6 条违规。",
+            "共 8 句对白、1 种句式；3 句滑窗内同一句式超过 2 次，命中 6 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
+            "句首锚点：8/8 段以人物名或人称代词开头；3 段窗口内人物/代词开头超过 2 次，命中 6 个违规窗口，合并为 1 条问题。",
         )
         sd_issues = _v3_issue_rows(report, "sentence_diversity")
         self.assertEqual(
             [i["title"] for i in sd_issues],
             [
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 3 句内重复 3 次",
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 3 句内重复 3 次",
-                "句式多样性不足：「人物/代词开头式」在 3 段内出现 3 次",
+                "句式多样性不足：「名前 · 动作/神态+形容词式」在 3 句内重复 3 次（命中 6 个窗口 / 涉及 8 句）",
+                "句式多样性不足：「人物/代词开头式」在 3 段内出现 3 次（命中 6 个窗口 / 涉及 8 段）",
             ],
         )
+        self.assertEqual(len(sd_issues), 2)
         self.assertEqual(
-            sd_issues[2]["detail"],
+            sd_issues[1]["detail"],
             "第 1–3 段（3 段窗口）中人物名/人称代词开头出现 3 次，超过上限 2 次。"
-            "（上限 2 次，涉及第 1、2、3 段；人物/代词开头合计 3 段）",
+            "3 段滑窗内人物名/人称代词开头超过上限 2 次：共命中 6 个违规窗口，涉及第 1–8 段，单窗最多出现 3 次。"
+            "逐窗：第 1–3 段（3 次）、第 2–4 段（3 次）、第 3–5 段（3 次）、第 4–6 段（3 次）、第 5–7 段（3 次）、第 6–8 段（3 次）。",
         )
         self.assertEqual(_expected_stats(report), {k: report["stats"][k] for k in ("pass", "warn", "fail")})
         self.assertEqual(_expected_score(report), report["score"])
@@ -4910,7 +4934,7 @@ class EngineV4TestCase(unittest.TestCase):
             report_id="rep_v4_demo",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.1.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
         md = report["markdown"]
         prompt = report["aiPrompt"]
         for needle in (
@@ -4993,7 +5017,7 @@ class EngineV4TestCase(unittest.TestCase):
         report = engine.analyze(
             legacy, V3_LEXICON, report_id="rep_v4_legacy", created_at="2026-01-02T03:04:05"
         )
-        self.assertEqual(report["meta"]["version"], "4.1.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
         pc = report["polarityCheck"]
         self.assertEqual(
             [(c["name"], c["enabled"], c["target"]) for c in pc["characters"]],
@@ -5050,14 +5074,16 @@ class EngineV4TestCase(unittest.TestCase):
         for issue in report["issues"]:
             self.assertTrue(0 <= issue["paragraphIndex"] < len(report["paragraphs"]), issue["code"])
         # 句首锚点问题定位到首段、不带 start/end；pattern 问题带句内偏移
-        opening_issue = sd_issues[2]
+        # 4.2.0（ENG-10）：同组合并后 sd_issues = [pattern（1 条）, opening（1 条）]。
+        self.assertEqual(len(sd_issues), 2)
+        opening_issue = sd_issues[1]
         self.assertEqual(opening_issue["paragraphIndex"], 0)
         self.assertNotIn("start", opening_issue)
         self.assertNotIn("end", opening_issue)
-        self.assertTrue(all("start" in i and "end" in i for i in sd_issues[:2]))
+        self.assertTrue(all("start" in i and "end" in i for i in sd_issues[:1]))
         self.assertEqual(
             [report["paragraphs"][i["paragraphIndex"]]["text"].startswith("林夏攥紧信纸") for i in sd_issues],
-            [True, True, True],
+            [True, True],
         )
 
         # 关闭句式多样性：violations 清空、status pass、issue 消失、语言校验不计分；统计保留
@@ -5156,26 +5182,27 @@ class EngineV4TestCase(unittest.TestCase):
         )
         self.assertEqual(
             sd["detail"],
-            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 条违规（详见 issues，最多列 3 条）；"
-            "句首锚点：8/8 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 4 条违规。",
+            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
+            "句首锚点：8/8 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 4 个违规窗口，合并为 1 条问题。",
         )
         self.assertEqual(_v3_language(report, "sentence_diversity")["status"], "fail")
 
         sd_issues = _v3_issue_rows(report, "sentence_diversity")
-        self.assertEqual(len(sd_issues), 3)
+        # 4.2.0（ENG-10）：pattern 4 窗合并为 1 条 + opening 4 窗合并为 1 条。
+        self.assertEqual(len(sd_issues), 2)
         self.assertEqual(
             [i["title"] for i in sd_issues],
             [
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次",
+                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 4 个窗口 / 涉及 8 句）",
+                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次（命中 4 个窗口 / 涉及 8 段）",
             ],
         )
-        self.assertEqual([i["severity"] for i in sd_issues], ["warning"] * 3)
-        self.assertEqual([i["paragraphIndex"] for i in sd_issues], [0, 1, 0])
-        self.assertEqual([("start" in i, "end" in i) for i in sd_issues], [(True, True), (True, True), (False, False)])
-        self.assertEqual(sd_issues[2]["excerpt"], "阿岚凝望那团背影，声音沙哑：“我在。”")
-        self.assertTrue(sd_issues[2]["detail"].startswith("第 1–5 段（5 段窗口）中人物名/人称代词开头出现 5 次，超过上限 2 次。"))
+        self.assertEqual([i["severity"] for i in sd_issues], ["warning"] * 2)
+        self.assertEqual([i["paragraphIndex"] for i in sd_issues], [0, 0])
+        self.assertEqual([("start" in i, "end" in i) for i in sd_issues], [(True, True), (False, False)])
+        self.assertEqual([(i["windowCount"], i["lineCount"]) for i in sd_issues], [(4, 8), (4, 8)])
+        self.assertEqual(sd_issues[1]["excerpt"], "阿岚凝望那团背影，声音沙哑：“我在。”")
+        self.assertTrue(sd_issues[1]["detail"].startswith("第 1–5 段（5 段窗口）中人物名/人称代词开头出现 5 次，超过上限 2 次。"))
 
         # 逐角色极性：引号内外的带极性词归到说话人，无未归属。
         polarity = report["polarityCheck"]

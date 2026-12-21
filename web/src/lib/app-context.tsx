@@ -61,6 +61,7 @@ interface AppContextValue {
   loadDemo: () => Promise<Project | null>;
   toast: (message: string, options?: ToastOptions) => number;
   dismissToast: (id: number) => void;
+  toasts: ToastItem[];
   saveState: SaveState;
   loading: boolean;
   loadError: string | null;
@@ -270,10 +271,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       let report: Report | null = null;
 
       if (targetView === 'report') {
-        const candidateId = storedReportId ?? data.reports[0]?.id;
-        if (candidateId) {
+        // 上次打开的报告可能已被删除：先试它，再退到当前最新的一份；都没有才回工作台。
+        const candidates = [storedReportId, data.reports[0]?.id].filter(
+          (id, index, all): id is string => Boolean(id) && all.indexOf(id) === index,
+        );
+        for (const candidateId of candidates) {
           try {
             report = await api.getReport(candidateId);
+            break;
           } catch {
             report = null;
           }
@@ -338,9 +343,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 首帧的 view 只是尚未水合的默认值 'workbench'；在 reload 读完 lastView 之前写盘会把它
+  // 覆盖掉，刷新后就永远回不到上次的页面。等 ready 之后再持久化。
   useEffect(() => {
+    if (!ready) return;
     writeStorage(VIEW_KEY, view);
-  }, [view]);
+  }, [view, ready]);
 
   useEffect(() => {
     if (activeReport) writeStorage(REPORT_KEY, activeReport.id);
@@ -565,6 +573,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     loadDemo,
     toast,
     dismissToast,
+    toasts,
     saveState,
     loading,
     loadError,
@@ -573,12 +582,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }), [
     view, navigate, project, updateProject, lexicon, commitLexicon, resetLexicon,
     reports, activeReport, openReport, runCheck, refreshReports, deleteReport,
-    deleteReports, loadDemo, toast, dismissToast, saveState, loading, loadError, reload, meta,
+    deleteReports, loadDemo, toast, dismissToast, toasts, saveState, loading, loadError, reload, meta,
   ]);
 
   return (
-    <AppContext.Provider value={value}>
-      {children}
+    <AppContext.Provider value={value}>{children}</AppContext.Provider>
+  );
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp 必须在 AppProvider 内使用');
+  return ctx;
+}
+
+/**
+ * 提示条出口。桌面端仍固定在右下角；手机端由 App 放在顶栏下方、内容滚动区之前，
+ * 成为文档流的一部分，出现时把内容往下推，不再遮住历史筛选、滚动区或底部操作。
+ */
+export function ToastViewport() {
+  const { toasts, dismissToast } = useApp();
+  return (
       <div className="toast-viewport" aria-live="polite" aria-atomic="false">
         {toasts.map((item) => (
           <div
@@ -619,12 +643,5 @@ export function AppProvider({ children }: { children: ReactNode }) {
           </div>
         ))}
       </div>
-    </AppContext.Provider>
   );
-}
-
-export function useApp(): AppContextValue {
-  const ctx = useContext(AppContext);
-  if (!ctx) throw new Error('useApp 必须在 AppProvider 内使用');
-  return ctx;
 }

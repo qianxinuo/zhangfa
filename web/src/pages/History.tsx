@@ -934,7 +934,7 @@ export default function HistoryPage() {
                 )}
               </span>
               <span className="history-pending__hint">
-                {pendingActive ? '可点击底部提示条里的「撤销」恢复；逾期将彻底删除' : '请稍候，正在与本地服务同步'}
+                {pendingActive ? '可点击提示条里的「撤销」恢复；逾期将彻底删除' : '请稍候，正在与本地服务同步'}
               </span>
             </div>
           )}
@@ -1050,7 +1050,7 @@ export default function HistoryPage() {
                 <>
                   报告已从列表临时隐藏，约 <strong>{secondsLeft}</strong> 秒后彻底删除。
                   <br />
-                  8 秒内可点击底部提示条里的「撤销」恢复，逾期将无法找回。
+                  8 秒内可点击提示条里的「撤销」恢复，逾期将无法找回。
                 </>
               ) : (
                 '正在向本地服务提交删除请求；稍候会提示最终结果。'

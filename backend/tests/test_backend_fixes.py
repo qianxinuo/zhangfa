@@ -8,6 +8,9 @@
 - DATA-04：长文计算移出锁（并发 GET 不被阻塞）、并发 check 同 revision 一胜一 409；
 - keep-alive：提前拒绝（403/405/409/428/400/404）时排空/关闭连接，OPTIONS 带 body 不串流；
 - lexicon 4.1.0（ENG-03）：旧 marker 迁移清退 builtin 场景代词/介词/泛方位词，用户自建与报告保留，幂等。
+- W3/W4（task-8）：DATA-05 巨型整数/溢出数值不 500；DATA-06 语义损坏先备份再按字段抢救/降级；
+  DATA-07 词条 id 唯一（PUT 重复 422、旧 state 确定性改名）；DATA-08 空白 --data-dir 不落 CWD；
+  bootstrap `meta.engineVersion`（旧规则报告识别）。
 
 沿用 ``test_server.ServerTestCase`` 的服务器/临时目录辅助；本文件只通过真实 HTTP 与磁盘文件断言。
 """
@@ -32,15 +35,17 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from backend import APP_NAME, APP_VERSION
+from backend import APP_NAME, APP_VERSION, samples
 from backend import engine as engine_module
 from backend import server as server_module
 from backend import storage as storage_module
+from backend.engine import ENGINE_VERSION
 from backend.lexicon_seed import DEFAULT_LEXICON_VERSION as SEED_LEXICON_VERSION
 from backend.lexicon_seed import RETIRED_SCENE_WORDS
 from backend.server import MAX_BODY_BYTES, create_server
 from backend.storage import (
     DEFAULT_LEXICON_VERSION,
+    DEFAULT_SHARES,
     DEFAULT_TITLE,
     LOCK_NAME,
     MAX_ARTICLE_CHARS,
@@ -1028,13 +1033,15 @@ class AppSingleInstanceTests(_BaseFixCase):
             self.assertEqual(runtime["version"], APP_VERSION)
             self.assertEqual(runtime["mode"], "no-window")
 
-            # 版本随 APP_VERSION=1.0.1（/api/health 与 bootstrap meta.version 同源）
+            # 版本随 APP_VERSION（/api/health 与 bootstrap meta.version 同源）；
+            # bootstrap meta.engineVersion 为评分引擎版本（供前端识别旧规则报告）
             health = _decode(self.request("GET", "/api/health", port=port)[2])
             self.assertEqual(health["version"], APP_VERSION)
-            self.assertEqual(APP_VERSION, "1.0.1")
+            self.assertEqual(set(health.keys()), {"ok", "name", "version"}, "health 不新增 engineVersion")
             boot = _decode(self.request("GET", "/api/bootstrap", port=port)[2])
             self.assertEqual(boot["meta"]["version"], APP_VERSION)
-            self.assertEqual(boot["meta"]["version"], "1.0.1")
+            self.assertEqual(boot["meta"]["engineVersion"], ENGINE_VERSION)
+            self.assertEqual(boot["meta"]["engineVersion"], engine_module.ENGINE_VERSION)
             self.assertEqual(boot["revision"], 0)
 
             # 首个实例写入 revision 1
@@ -1080,11 +1087,12 @@ class AppSingleInstanceTests(_BaseFixCase):
             runtime3 = _wait_app_ready(third, app_dir)
             self.assertEqual(runtime3["pid"], third.pid)
             health3 = _decode(self.request("GET", "/api/health", port=runtime3["port"])[2])
-            self.assertEqual(health3["version"], "1.0.1")
+            self.assertEqual(health3["version"], APP_VERSION)
             boot3 = _decode(self.request("GET", "/api/bootstrap", port=runtime3["port"])[2])
             self.assertEqual(boot3["revision"], 1)
             self.assertEqual(boot3["project"]["title"], "首个实例写入")
-            self.assertEqual(boot3["meta"]["version"], "1.0.1")
+            self.assertEqual(boot3["meta"]["version"], APP_VERSION)
+            self.assertEqual(boot3["meta"]["engineVersion"], ENGINE_VERSION)
 
             # 第三个实例持有锁期间，第四个实例仍被拒
             fourth = _start_app(app_dir)
@@ -1838,6 +1846,732 @@ class NumericValidationTests(_BaseFixCase):
         finally:
             self.stop_server(srv2)
 
+
+# ---------------------------------------------------------------------------
+# W3/W4（task-8）：meta.engineVersion、DATA-05、DATA-06、DATA-07、DATA-08
+# ---------------------------------------------------------------------------
+
+
+class BootstrapEngineVersionTests(_BaseFixCase):
+    """bootstrap meta 新增 ``engineVersion``（= 评分引擎版本）；``version`` 仍为 APP_VERSION。"""
+
+    def test_bootstrap_meta_exposes_engine_version_and_keeps_existing_fields(self):
+        boot, _hdrs = self.call("GET", "/api/bootstrap")
+        meta = boot["meta"]
+        self.assertEqual(
+            set(meta.keys()),
+            {"dataDir", "lexiconCount", "reportCount", "version", "engineVersion"},
+        )
+        self.assertEqual(meta["version"], APP_VERSION, "meta.version 仍跟应用版本 APP_VERSION")
+        self.assertEqual(meta["engineVersion"], ENGINE_VERSION, "meta.engineVersion 取评分引擎版本")
+        self.assertEqual(meta["engineVersion"], engine_module.ENGINE_VERSION)
+        self.assertEqual(meta["dataDir"], str(self.data_dir.resolve()))
+        self.assertEqual(set(boot.keys()), {"project", "lexicon", "reports", "meta", "revision"})
+        self.assertNotIn("engineVersion", boot, "engineVersion 只在 meta 中，bootstrap 顶层结构不变")
+        # /api/health 保持原契约（不新增 engineVersion；版本仍跟 APP_VERSION）
+        health, _hdrs = self.call("GET", "/api/health")
+        self.assertEqual(set(health.keys()), {"ok", "name", "version"})
+        self.assertEqual(health["version"], APP_VERSION)
+
+    def test_old_rule_report_keeps_its_engine_version_while_meta_tracks_current(self):
+        created = self.create_report(title="旧规则报告保留")
+        report_id = created["report"]["id"]
+        self.assertEqual(created["report"]["engineVersion"], ENGINE_VERSION)
+        state_path = self.data_dir / "state.json"
+        self.stop_server()
+        state = _strict_state(state_path)
+        state["reports"][0]["engineVersion"] = "4.1.0"
+        state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+        srv, port = self._new_server()
+        try:
+            status, _hdrs, payload = _http_request(port, "GET", "/api/bootstrap")
+            self.assertEqual(status, 200, payload[:300])
+            boot = _strict_json_loads(payload.decode("utf-8"))
+            self.assertEqual(boot["meta"]["engineVersion"], ENGINE_VERSION, "meta 始终给当前引擎版本")
+            self.assertEqual(boot["meta"]["version"], APP_VERSION)
+            # bootstrap 的 reports 是列表摘要（summarize_report 字段，不含 engineVersion）；
+            # 旧报告的 engineVersion 由详情接口原样保留并下发给报告页。
+            self.assertEqual(boot["reports"][0]["id"], report_id)
+            detail = _strict_json_loads(
+                _http_request(port, "GET", f"/api/reports/{report_id}")[2].decode("utf-8")
+            )
+            self.assertEqual(detail["report"]["engineVersion"], "4.1.0")
+        finally:
+            self.stop_server(srv)
+
+
+class NumericOverflowRegressionTests(_BaseFixCase):
+    """DATA-05 扩展：巨型整数 / 溢出浮点 / 极端请求体在 400/422 内被拒，绝不 500、无副作用。"""
+
+    def test_huge_integers_and_overflow_numbers_are_rejected_not_500(self):
+        base = self.call("GET", "/api/bootstrap")[0]["project"]
+        state_path = self.data_dir / "state.json"
+        state_before = state_path.read_bytes()
+        big = 10**400
+        cases = [
+            (("shares", "dialogue"), big, 400, "0–100"),
+            (("shares", "dialogue"), -big, 400, "0–100"),
+            (("shares", "dialogue"), float("inf"), 400, "0–100"),
+            (("shares", "dialogue"), float("nan"), 400, "0–100"),
+            (("toggles", "action"), big, 400, "布尔"),
+            (("toggles", "action"), float("inf"), 400, "布尔"),
+            (("repetition", "shareLimit"), big, 422, "5–50"),
+            (("repetition", "shareLimit"), -big, 422, "5–50"),
+            (("repetition", "shareLimit"), float("inf"), 422, "5–50"),
+            (("repetition", "countLimit"), big, 422, "5–100"),
+            (("repetition", "countLimit"), float("-inf"), 422, "5–100"),
+            (("sentimentRequirement", "targets", "positive"), big, 422, "0–100"),
+            (("sentimentRequirement", "targets", "positive"), float("nan"), 422, "0–100"),
+            (("polarityRequirement", "character", "targets", "positive"), big, 422, "0–100"),
+            (("polarityRequirement", "character", "targets", "positive"), float("inf"), 422, "0–100"),
+            (("characters", 0, "polarityTargets", "positive"), big, 422, "0–100"),
+            (("characters", 0, "polarityTargets", "positive"), float("nan"), 422, "0–100"),
+            (("sentenceDiversity", "windowSize"), big, 422, "3–20"),
+            (("sentenceDiversity", "windowSize"), float("inf"), 422, "3–20"),
+            (("rules", "allowInformal"), big, 422, "布尔"),
+            (("rules", "allowInformal"), float("nan"), 422, "布尔"),
+        ]
+        for path, value, want_status, want_text in cases:
+            with self.subTest(path=path, value=value):
+                payload = _project_with(base, path, value)
+                status, hdrs, raw_payload = self.request(
+                    "PUT", "/api/project", raw=_raw_json(payload), headers={"If-Match": "0"}
+                )
+                self.assertEqual(status, want_status, raw_payload[:300])
+                data = json.loads(raw_payload.decode("utf-8"))
+                self.assertIn(want_text, data.get("error", ""), data)
+                text = raw_payload.decode("utf-8", "replace")
+                for leak in ("Traceback", "OverflowError", "int too large", "ValueError", 'File "'):
+                    self.assertNotIn(leak, text, f"错误响应不得泄漏内部异常文本：{text[:200]}")
+                self.assertNotIn("etag", hdrs)
+                self.assertEqual(state_path.read_bytes(), state_before, f"{path} 被拒后 state.json 不得变化")
+                self.assertEqual(self.call("GET", "/api/bootstrap")[0]["revision"], 0)
+        # 被拒后仍可正常提交（revision 0 → 1）
+        good, _good_hdrs = self.call("PUT", "/api/project", base)
+        self.assertEqual(good["revision"], 1)
+
+    def test_overlong_json_integer_and_deep_nesting_are_400_not_500(self):
+        state_path = self.data_dir / "state.json"
+        self.call("GET", "/api/bootstrap")
+        state_before = state_path.read_bytes()
+        huge_int = b'{"title": "x", "article": "y", "toggles": {"action": ' + b"1" + b"0" * 5000 + b"}}"
+        deep = b'{"title": ' + b"[" * 3000 + b"1" + b"]" * 3000 + b', "article": "x"}'
+        for label, raw in (("5000 位整数", huge_int), ("3000 层嵌套", deep)):
+            with self.subTest(case=label):
+                status, _hdrs, payload = self.request(
+                    "PUT", "/api/project", raw=raw, headers={"If-Match": "0"}, timeout=30
+                )
+                self.assertEqual(status, 400, payload[:300])
+                data = json.loads(payload.decode("utf-8"))
+                self.assertIn("JSON", data.get("error", ""))
+                text = payload.decode("utf-8", "replace")
+                for leak in ("Traceback", "int too large", "Exceeds the limit", "RecursionError"):
+                    self.assertNotIn(leak, text)
+                self.assertEqual(state_path.read_bytes(), state_before)
+        self.assertEqual(self.call("GET", "/api/bootstrap")[0]["revision"], 0)
+
+    def test_if_match_with_giant_integer_is_400_not_500(self):
+        state_path = self.data_dir / "state.json"
+        state_before = state_path.read_bytes()
+        status, hdrs, payload = self.request(
+            "PUT",
+            "/api/project",
+            body=make_project(title="不该写入的标题"),
+            headers={"If-Match": "9" * 5000},
+        )
+        self.assertEqual(status, 400, payload[:300])
+        data = json.loads(payload.decode("utf-8"))
+        self.assertEqual(data.get("code"), "revision_invalid")
+        self.assertEqual(data.get("revision"), 0)
+        self.assertIn("If-Match", data.get("error", ""))
+        self.assertNotIn("Traceback", payload.decode("utf-8", "replace"))
+        self.assertEqual(state_path.read_bytes(), state_before)
+        self.assertIn("雾港来信", self.call("GET", "/api/bootstrap")[0]["project"]["title"])
+        good, _good_hdrs = self.call("PUT", "/api/project", make_project(title="巨型 If-Match 被拒后正常写入"))
+        self.assertEqual(good["revision"], 1)
+
+
+class StateRepairTests(_BaseFixCase):
+    """DATA-06：语义损坏的 state 必须先备份、按字段抢救/降级，保留未受影响数据并记录修复摘要。"""
+
+    def test_project_field_damage_is_isolated_and_repaired_with_backup(self):
+        base = make_project(
+            title="我的作品",
+            chapterLabel="第二章 · 夜航",
+            article="这是必须保留下来的正文。",
+            shares={"dialogue": 60, "narration": 10, "action": 20, "modality": 5, "scene": 5},
+        )
+        saved = self.call("PUT", "/api/project", base)[0]["project"]
+        created = self.create_report(project=saved)
+        report_id = created["report"]["id"]
+        self.assertEqual(created["revision"], 2)
+        self.stop_server()
+
+        state_path = self.data_dir / "state.json"
+        poisoned = _strict_state(state_path)
+        poisoned["project"]["title"] = 123
+        poisoned["project"]["shares"]["dialogue"] = 10**400
+        poisoned["project"]["toggles"]["action"] = "yes"
+        poisoned["project"]["characters"][0]["polarityTargets"] = "bad"
+        poisoned["project"]["updatedAt"] = 123
+        poisoned["revision"] = 7
+        poisoned_bytes = json.dumps(poisoned, ensure_ascii=False).encode("utf-8")
+        state_path.write_bytes(poisoned_bytes)
+        lost_character = saved["characters"][0]["name"]
+        kept_character = saved["characters"][1]["name"]
+
+        with self.assertLogs("zhangfa.storage", level="WARNING") as captured:
+            srv, port = self._new_server()
+        try:
+            status, _hdrs, payload = _http_request(port, "GET", "/api/bootstrap")
+            self.assertEqual(status, 200, payload[:400])
+            boot = _strict_json_loads(payload.decode("utf-8"))
+            project = boot["project"]
+            self.assertEqual(boot["revision"], 7, "修复不得重置 revision（旧数据未失效）")
+            self.assertEqual(project["title"], DEFAULT_TITLE, "非法标题回退中性默认「未命名」")
+            self.assertEqual(project["chapterLabel"], "第二章 · 夜航")
+            self.assertEqual(project["article"], "这是必须保留下来的正文。")
+            self.assertEqual(project["shares"]["dialogue"], DEFAULT_SHARES["dialogue"])
+            for key, value in (("narration", 10), ("action", 20), ("modality", 5), ("scene", 5)):
+                self.assertEqual(project["shares"][key], value, f"shares.{key} 合法值必须保留")
+            self.assertEqual(project["toggles"]["action"], True, "非法 toggles.action 回退默认 True")
+            self.assertEqual([c["name"] for c in project["characters"]], [kept_character], "合法角色必须保留")
+            self.assertNotIn(lost_character, [c["name"] for c in project["characters"]])
+            self.assertEqual([r["id"] for r in boot["reports"]], [report_id], "报告不受项目字段修复影响")
+            detail_status, _detail_hdrs, detail_raw = _http_request(port, "GET", f"/api/reports/{report_id}")
+            self.assertEqual(detail_status, 200, detail_raw[:300])
+            detail = _strict_json_loads(detail_raw.decode("utf-8"))
+            self.assertEqual(detail["report"]["projectTitle"], "我的作品")
+            logs = "\n".join(captured.output)
+            self.assertIn("修复摘要", logs)
+            self.assertIn("state.corrupt-", logs)
+            self.assertIn("title", logs)
+            self.assertIn("updatedAt", logs)
+
+            backups = sorted(self.data_dir.glob("state.corrupt-*.json"))
+            self.assertEqual(len(backups), 1, "修复前必须先备份原始 state.json")
+            self.assertEqual(backups[0].read_bytes(), poisoned_bytes, "备份必须与损坏原文件逐字节一致")
+            repaired = _strict_state(state_path)
+            self.assertEqual(repaired["revision"], 7)
+            self.assertEqual(repaired["project"]["title"], DEFAULT_TITLE)
+            self.assertEqual(repaired["project"]["article"], "这是必须保留下来的正文。")
+            self.assertEqual(repaired["project"]["shares"]["dialogue"], DEFAULT_SHARES["dialogue"])
+            self.assertIsInstance(repaired["project"]["updatedAt"], str, "非法 updatedAt 回退为可解析时间并落盘")
+            self.assertEqual([r["id"] for r in repaired["reports"]], [report_id])
+            self.assertEqual(repaired["lexiconSeedVersion"], SEED_LEXICON_VERSION, "词库 marker 不受影响")
+        finally:
+            self.stop_server(srv)
+
+        # 二次启动：修复结果已落盘 → 幂等，不再产生新备份
+        srv2, port2 = self._new_server()
+        try:
+            boot2 = _strict_json_loads(_http_request(port2, "GET", "/api/bootstrap")[2].decode("utf-8"))
+            self.assertEqual(boot2["revision"], 7)
+            self.assertEqual(boot2["project"]["title"], DEFAULT_TITLE)
+            self.assertEqual(boot2["project"]["article"], "这是必须保留下来的正文。")
+            self.assertEqual(len(list(self.data_dir.glob("state.corrupt-*.json"))), 1)
+            # 修复后继续写入：基于当前 revision 7 → 8
+            status, _h, payload = _http_request(
+                port2,
+                "PUT",
+                "/api/project",
+                body={"title": "修复后继续写", "article": "修复后写入的正文。"},
+                headers={"If-Match": "7"},
+            )
+            self.assertEqual(status, 200, payload[:300])
+            self.assertEqual(_decode(payload)["revision"], 8)
+            self.assertEqual(_strict_state(state_path)["revision"], 8)
+        finally:
+            self.stop_server(srv2)
+
+    def test_whole_section_damage_falls_back_but_keeps_unaffected_data(self):
+        base_dir = self.tmp / "semantic-base"
+        base_dir.mkdir(parents=True, exist_ok=True)
+        seed_store = Storage(base_dir)
+        saved_project = seed_store.set_project(
+            make_project(title="我的作品", article="这是必须保留下来的正文。"), expected_revision=0
+        )[0]
+        seed_store.check(saved_project, expected_revision=1)
+        state = _strict_state(base_dir / "state.json")
+        report_id = state["reports"][0]["id"]
+        seed_count = len(state["lexicon"])
+        state["lexicon"].append(make_lex_entry("私有保留词", "action"))
+        state["revision"] = 5
+        base_text = json.dumps(state, ensure_ascii=False)
+        default_project = samples.default_project()
+
+        cases = [
+            ("project_not_object", lambda s: s.__setitem__("project", "坏项目")),
+            ("lexicon_not_list", lambda s: s.__setitem__("lexicon", {"bad": 1})),
+            ("reports_not_list", lambda s: s.__setitem__("reports", "坏报告列表")),
+        ]
+        for name, mutate in cases:
+            with self.subTest(case=name):
+                d = self.tmp / f"semantic-{name}"
+                d.mkdir(parents=True, exist_ok=True)
+                poisoned = json.loads(base_text)
+                mutate(poisoned)
+                poisoned_bytes = json.dumps(poisoned, ensure_ascii=False).encode("utf-8")
+                (d / "state.json").write_bytes(poisoned_bytes)
+
+                store = Storage(d)
+                boot = store.bootstrap()
+                self.assertEqual(boot["revision"], 5, "修一个坏区段不得重置 revision")
+                backups = list(d.glob("state.corrupt-*.json"))
+                self.assertEqual(len(backups), 1, f"{name}: 修复前必须备份")
+                self.assertEqual(backups[0].read_bytes(), poisoned_bytes)
+                repaired = _strict_state(d / "state.json")
+                self.assertEqual(repaired["revision"], 5)
+
+                if name == "project_not_object":
+                    self.assertEqual(boot["project"]["title"], default_project["title"], "整段坏项目 → 默认项目")
+                    self.assertEqual(boot["project"]["article"], default_project["article"])
+                    self.assertEqual([r["id"] for r in boot["reports"]], [report_id])
+                    self.assertIn("私有保留词", {e["word"] for e in boot["lexicon"]})
+                    self.assertEqual(len(boot["lexicon"]), seed_count + 1)
+                elif name == "lexicon_not_list":
+                    self.assertEqual(boot["project"]["title"], "我的作品", "项目不得被连带回退")
+                    self.assertEqual(boot["project"]["article"], "这是必须保留下来的正文。")
+                    self.assertEqual([r["id"] for r in boot["reports"]], [report_id])
+                    self.assertEqual(len(boot["lexicon"]), seed_count, "坏词库回退内置词库")
+                    self.assertNotIn("私有保留词", {e["word"] for e in boot["lexicon"]})
+                    self.assertEqual(repaired["lexiconSeedVersion"], SEED_LEXICON_VERSION)
+                else:
+                    self.assertEqual(boot["project"]["title"], "我的作品")
+                    self.assertEqual(boot["reports"], [], "坏报告列表被忽略但其它数据保留")
+                    self.assertIn("私有保留词", {e["word"] for e in boot["lexicon"]})
+                    self.assertEqual(len(boot["lexicon"]), seed_count + 1)
+
+                # 幂等：再次载入不再产生新备份
+                store2 = Storage(d)
+                boot2 = store2.bootstrap()
+                self.assertEqual(boot2["revision"], 5)
+                self.assertEqual(len(list(d.glob("state.corrupt-*.json"))), 1)
+
+    def test_backup_failure_and_repair_write_failure_never_destroy_state(self):
+        # 语义损坏 + 备份失败 → 报错含原文件路径 / 未修改 / 恢复步骤；原 state 原样保留
+        d1 = self.tmp / "repair-backup-fail"
+        d1.mkdir(parents=True, exist_ok=True)
+        seed = Storage(d1)
+        seed.set_project(make_project(title="保留标题", article="保留正文。"), expected_revision=0)
+        state_path = d1 / "state.json"
+        poisoned = _strict_state(state_path)
+        poisoned["project"]["title"] = 123
+        poisoned["revision"] = 4
+        poisoned_bytes = json.dumps(poisoned, ensure_ascii=False).encode("utf-8")
+        state_path.write_bytes(poisoned_bytes)
+
+        with mock.patch.object(storage_module.shutil, "copy2", side_effect=OSError("模拟备份失败")):
+            with self.assertRaises(storage_module.StorageError) as ctx:
+                Storage(d1)
+        message = str(ctx.exception)
+        self.assertIn("自动备份失败", message)
+        self.assertIn("未修改原文件", message)
+        self.assertIn(str(state_path.resolve()), message)
+        self.assertIn("恢复步骤", message)
+        self.assertEqual(state_path.read_bytes(), poisoned_bytes, "备份失败时绝不能覆盖/删除原 state.json")
+        self.assertEqual(list(d1.glob("state.corrupt-*")), [])
+        self.assertEqual(list(d1.glob("state.json.*.tmp")), [])
+
+        # 语法损坏 + 备份失败 → 同样不动原文件
+        d2 = self.tmp / "repair-badjson-backup-fail"
+        d2.mkdir(parents=True, exist_ok=True)
+        (d2 / "state.json").write_bytes(b"{not-json")
+        with mock.patch.object(storage_module.shutil, "copy2", side_effect=OSError("模拟备份失败")):
+            with self.assertRaises(storage_module.StorageError) as ctx2:
+                Storage(d2)
+        message2 = str(ctx2.exception)
+        self.assertIn("自动备份失败", message2)
+        self.assertIn(str((d2 / "state.json").resolve()), message2)
+        self.assertIn("恢复步骤", message2)
+        self.assertEqual((d2 / "state.json").read_bytes(), b"{not-json")
+
+        # 备份成功但修复结果写回失败 → 原文件不变；错误给出备份路径与恢复步骤
+        d3 = self.tmp / "repair-save-fail"
+        d3.mkdir(parents=True, exist_ok=True)
+        seed3 = Storage(d3)
+        seed3.set_project(make_project(title="保留标题", article="保留正文。"), expected_revision=0)
+        state_path3 = d3 / "state.json"
+        poisoned3 = _strict_state(state_path3)
+        poisoned3["project"]["title"] = 123
+        poisoned_bytes3 = json.dumps(poisoned3, ensure_ascii=False).encode("utf-8")
+        state_path3.write_bytes(poisoned_bytes3)
+        with mock.patch.object(
+            storage_module.Storage,
+            "_save_state",
+            side_effect=storage_module.StorageError("保存数据失败：模拟写回失败"),
+        ):
+            with self.assertRaises(storage_module.StorageError) as ctx3:
+                Storage(d3)
+        message3 = str(ctx3.exception)
+        self.assertIn("修复结果写回失败", message3)
+        self.assertIn("仍是原文件", message3)
+        self.assertIn("恢复步骤", message3)
+        self.assertEqual(state_path3.read_bytes(), poisoned_bytes3, "写回失败时原 state.json 必须保持原样")
+        backups3 = list(d3.glob("state.corrupt-*.json"))
+        self.assertEqual(len(backups3), 1)
+        self.assertEqual(backups3[0].read_bytes(), poisoned_bytes3)
+        self.assertIn(backups3[0].name, message3)
+        # 解除故障后重启可正常修复（备份仍在）
+        recovered = Storage(d3).bootstrap()
+        self.assertEqual(recovered["project"]["title"], DEFAULT_TITLE)
+        self.assertEqual(recovered["project"]["article"], "保留正文。")
+
+    def test_environment_and_seed_errors_do_not_backup_or_reset_state(self):
+        """DATA-06：读取权限错误、内置种子加载失败属于环境错误，不得误备份/重置用户 state。"""
+        d = self.tmp / "repair-env-error"
+        d.mkdir(parents=True, exist_ok=True)
+        seed_store = Storage(d)
+        seed_store.set_project(
+            make_project(title="环境错误也要保住", article="这段正文不能被重置。"), expected_revision=0
+        )
+        state_path = d / "state.json"
+        poisoned = _strict_state(state_path)
+        poisoned["project"]["title"] = 123
+        poisoned["revision"] = 6
+        poisoned_bytes = json.dumps(poisoned, ensure_ascii=False).encode("utf-8")
+        state_path.write_bytes(poisoned_bytes)
+
+        # 1) 读取 state 失败（权限不足等 OSError）：报错并给恢复步骤，不备份、不覆盖原文件
+        with mock.patch.object(
+            storage_module.Storage,
+            "_read_state_file",
+            side_effect=PermissionError("模拟无读取权限"),
+        ):
+            with self.assertRaises(storage_module.StorageError) as ctx:
+                Storage(d)
+        message = str(ctx.exception)
+        self.assertIn("读取 state.json 失败", message)
+        self.assertIn("原文件未改动", message)
+        self.assertIn("恢复步骤", message)
+        self.assertIn(str(state_path.resolve()), message)
+        self.assertNotIn("模拟无读取权限", message, "不得回显原始 OSError 文本")
+        self.assertEqual(state_path.read_bytes(), poisoned_bytes, "读取失败时原 state.json 必须保持原样")
+        self.assertEqual(list(d.glob("state.corrupt-*")), [], "环境错误不得误备份为用户数据损坏")
+        self.assertEqual(list(d.glob("state.json.*.tmp")), [])
+
+        # 2) 内置词库种子加载失败（环境/安装问题）：同样不得把 state 当损坏去备份/重置
+        with mock.patch.object(storage_module, "_seed_version", side_effect=ImportError("模拟词库种子缺失")):
+            with self.assertRaises(storage_module.StorageError) as ctx2:
+                Storage(d)
+        message2 = str(ctx2.exception)
+        self.assertIn("运行环境异常", message2)
+        self.assertIn("未读取或修改 state.json", message2)
+        self.assertEqual(state_path.read_bytes(), poisoned_bytes, "种子错误不得改动用户 state.json")
+        self.assertEqual(list(d.glob("state.corrupt-*")), [], "种子错误不得误触发备份/重置")
+
+        # 3) 环境恢复后：正常走 DATA-06 修复（先备份后修复），不受此前失败影响
+        with self.assertLogs("zhangfa.storage", level="WARNING") as captured:
+            boot = Storage(d).bootstrap()
+        self.assertEqual(boot["revision"], 6)
+        self.assertEqual(boot["project"]["title"], DEFAULT_TITLE)
+        self.assertEqual(boot["project"]["article"], "这段正文不能被重置。")
+        backups = list(d.glob("state.corrupt-*.json"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), poisoned_bytes)
+        recovered = _strict_state(state_path)
+        self.assertEqual(recovered["revision"], 6)
+        self.assertEqual(recovered["project"]["article"], "这段正文不能被重置。")
+        self.assertIn("修复摘要", "\n".join(captured.output))
+
+
+class LexiconIdUniquenessTests(_BaseFixCase):
+    """DATA-07：词条 id 必须唯一；PUT 重复 422 不写盘；旧 state 重复 id 确定性改名、不丢词条。"""
+
+    def test_put_duplicate_lexicon_ids_is_422_and_writes_nothing(self):
+        state_path = self.data_dir / "state.json"
+        seed_count = len(self.call("GET", "/api/bootstrap")[0]["lexicon"])
+        state_before = state_path.read_bytes()
+        first = make_lex_entry("重复甲", "action")
+        second = make_lex_entry("重复乙", "action")
+        third = make_lex_entry("重复丙", "emotion")
+        second["id"] = first["id"]
+        third["id"] = first["id"]
+        status, hdrs, payload = self.request(
+            "PUT", "/api/lexicon", body={"entries": [first, second, third]}, headers={"If-Match": "0"}
+        )
+        self.assertEqual(status, 422, payload[:300])
+        data = json.loads(payload.decode("utf-8"))
+        self.assertEqual(data.get("code"), "duplicate_lexicon_id")
+        self.assertIn("重复", data.get("error", ""))
+        self.assertIn(first["id"], data.get("error", ""))
+        self.assertIn("第 1 条", data.get("error", ""))
+        self.assertIn("第 2 条", data.get("error", ""))
+        self.assertNotIn("etag", hdrs)
+        self.assertEqual(state_path.read_bytes(), state_before)
+        boot_after, _ = self.call("GET", "/api/bootstrap")
+        self.assertEqual(boot_after["revision"], 0)
+        self.assertEqual(len(boot_after["lexicon"]), seed_count)
+
+        # 相同 id 但不同词/类目也算重复 → 422 且不写盘
+        other = make_lex_entry("重复丁", "scene")
+        other["id"] = first["id"]
+        status2, _h, payload2 = self.request(
+            "PUT", "/api/lexicon", body={"entries": [first, other]}, headers={"If-Match": "0"}
+        )
+        self.assertEqual(status2, 422, payload2[:300])
+        self.assertEqual(json.loads(payload2.decode("utf-8")).get("code"), "duplicate_lexicon_id")
+        self.assertEqual(state_path.read_bytes(), state_before)
+
+        # 改成唯一 id 后正常写入（revision 0 → 1）
+        second["id"] = first["id"] + "_b"
+        third["id"] = first["id"] + "_c"
+        data2, hdrs2 = self.call("PUT", "/api/lexicon", {"entries": [first, second, third]})
+        self.assertEqual(data2["revision"], 1)
+        self.assertEqual([e["id"] for e in data2["lexicon"]], [first["id"], second["id"], third["id"]])
+        self.assertEqual(hdrs2.get("etag"), '"1"')
+
+    def test_5000_entries_with_duplicate_id_are_rejected_without_writing(self):
+        state_path = self.data_dir / "state.json"
+        self.call("GET", "/api/bootstrap")
+        state_before = state_path.read_bytes()
+        entries = [make_lex_entry(f"批量词{i:04d}", "action") for i in range(5000)]
+        entries[4321]["id"] = entries[17]["id"]
+        started = time.monotonic()
+        status, _hdrs, payload = self.request(
+            "PUT", "/api/lexicon", body={"entries": entries}, headers={"If-Match": "0"}, timeout=120
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(status, 422, payload[:300])
+        data = json.loads(payload.decode("utf-8"))
+        self.assertEqual(data.get("code"), "duplicate_lexicon_id")
+        self.assertIn(entries[17]["id"], data.get("error", ""))
+        self.assertIn("第 18 条", data.get("error", ""))
+        self.assertIn("第 4322 条", data.get("error", ""))
+        self.assertLess(elapsed, 20.0, "5000 条重复 id 校验应在合理时间内返回 422")
+        self.assertEqual(state_path.read_bytes(), state_before)
+        self.assertEqual(self.call("GET", "/api/bootstrap")[0]["revision"], 0)
+
+        entries[4321]["id"] = "fixed_id_4321"
+        data2, _hdrs2 = self.call("PUT", "/api/lexicon", {"entries": entries})
+        self.assertEqual(data2["revision"], 1)
+        self.assertEqual(len(data2["lexicon"]), 5000)
+        self.assertEqual(len({e["id"] for e in data2["lexicon"]}), 5000)
+
+    def test_legacy_state_duplicate_ids_are_renamed_deterministically(self):
+        self.call("GET", "/api/bootstrap")
+        self.stop_server()
+        state_path = self.data_dir / "state.json"
+        state = _strict_state(state_path)
+        seed_count = len(state["lexicon"])
+        extra = []
+        for word, category, entry_id in [
+            ("重复词一", "action", "dupid_alpha"),
+            ("重复词二", "action", "dupid_alpha"),
+            ("重复词三", "emotion", "dupid_alpha"),
+            ("重复词四", "emotion", "dupid_alpha-2"),
+            ("重复词五", "scene", "dupid_alpha-3"),
+        ]:
+            entry = make_lex_entry(word, category)
+            entry["id"] = entry_id
+            extra.append(entry)
+        state["lexicon"].extend(extra)
+        state["revision"] = 9
+        poisoned_bytes = json.dumps(state, ensure_ascii=False).encode("utf-8")
+        state_path.write_bytes(poisoned_bytes)
+
+        with self.assertLogs("zhangfa.storage", level="WARNING") as captured:
+            srv, port = self._new_server()
+        try:
+            status, _hdrs, payload = _http_request(port, "GET", "/api/bootstrap")
+            self.assertEqual(status, 200, payload[:400])
+            boot = _strict_json_loads(payload.decode("utf-8"))
+            self.assertEqual(boot["revision"], 9)
+            lexicon = boot["lexicon"]
+            ids = [e["id"] for e in lexicon]
+            self.assertEqual(len(lexicon), seed_count + 5, "重复 id 规范化不得丢词条")
+            self.assertEqual(len(set(ids)), len(ids), "载入后所有词条 id 必须唯一")
+            extra_words = {x["word"] for x in extra}
+            words = {e["word"]: e["id"] for e in lexicon if e["word"] in extra_words}
+            self.assertEqual(words.keys(), extra_words)
+            self.assertEqual(words["重复词一"], "dupid_alpha", "首个出现者保留原 id")
+            self.assertEqual(words["重复词四"], "dupid_alpha-2", "原本唯一的 id 保持不动")
+            self.assertEqual(words["重复词五"], "dupid_alpha-3")
+            for word in ("重复词二", "重复词三"):
+                renamed = words[word]
+                self.assertTrue(renamed.startswith("dupid_alpha-"), renamed)
+                self.assertNotIn(renamed, {"dupid_alpha", "dupid_alpha-2", "dupid_alpha-3"})
+                self.assertTrue(renamed[len("dupid_alpha-") :].isdigit(), renamed)
+            self.assertIn("重复的词条 id", "\n".join(captured.output))
+            backups = list(self.data_dir.glob("state.corrupt-*.json"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_bytes(), poisoned_bytes)
+            repaired = _strict_state(state_path)
+            self.assertEqual(repaired["revision"], 9)
+            self.assertEqual(len(repaired["lexicon"]), seed_count + 5)
+            self.assertEqual(len({e["id"] for e in repaired["lexicon"]}), seed_count + 5)
+            self.assertEqual(repaired["lexiconSeedVersion"], SEED_LEXICON_VERSION)
+            # 词条内容与顺序保持（除重复 id 改名外不变）
+            self.assertEqual([e["word"] for e in repaired["lexicon"]], [e["word"] for e in lexicon])
+            self.assertEqual(repaired["lexicon"][-5:], lexicon[-5:])
+        finally:
+            self.stop_server(srv)
+
+        # 二次启动：幂等，不再备份；id 映射一致
+        srv2, port2 = self._new_server()
+        try:
+            boot2 = _strict_json_loads(_http_request(port2, "GET", "/api/bootstrap")[2].decode("utf-8"))
+            self.assertEqual(boot2["revision"], 9)
+            self.assertEqual(len(boot2["lexicon"]), seed_count + 5)
+            self.assertEqual([e["id"] for e in boot2["lexicon"]], ids)
+            self.assertEqual(len(list(self.data_dir.glob("state.corrupt-*.json"))), 1)
+            status, _h, payload = _http_request(
+                port2,
+                "PUT",
+                "/api/project",
+                body={"title": "改名后可继续写", "article": "重复 id 修复后可正常更新。"},
+                headers={"If-Match": "9"},
+            )
+            self.assertEqual(status, 200, payload[:300])
+            self.assertEqual(_decode(payload)["revision"], 10)
+        finally:
+            self.stop_server(srv2)
+
+    def test_4_0_0_migration_with_duplicate_ids_renames_without_dropping_words(self):
+        self.call("PUT", "/api/project", {"title": "迁移前项目", "article": "迁移保留正文。"})
+        self.stop_server()
+        state_path = self.data_dir / "state.json"
+        state = _strict_state(state_path)
+        seed_count = len(state["lexicon"])
+        first = make_lex_entry("迁移重复甲", "action")
+        first["id"] = "mig_dup"
+        second = make_lex_entry("迁移重复乙", "emotion")
+        second["id"] = "mig_dup"
+        state["lexicon"].extend([first, second])
+        state["lexiconSeedVersion"] = "4.0.0"
+        state["revision"] = 3
+        state_path.write_bytes(json.dumps(state, ensure_ascii=False).encode("utf-8"))
+
+        srv, port = self._new_server()
+        try:
+            status, _hdrs, payload = _http_request(port, "GET", "/api/bootstrap")
+            self.assertEqual(status, 200, payload[:400])
+            boot = _strict_json_loads(payload.decode("utf-8"))
+            self.assertEqual(boot["revision"], 3)
+            words = {e["word"]: e for e in boot["lexicon"]}
+            self.assertIn("迁移重复甲", words)
+            self.assertIn("迁移重复乙", words)
+            self.assertEqual(len(boot["lexicon"]), seed_count + 2, "迁移 + 重复 id 改名不得丢词条")
+            self.assertEqual(len({e["id"] for e in boot["lexicon"]}), seed_count + 2)
+            self.assertEqual(words["迁移重复甲"]["id"], "mig_dup")
+            self.assertNotEqual(words["迁移重复乙"]["id"], "mig_dup")
+            self.assertTrue(words["迁移重复乙"]["id"].startswith("mig_dup-"))
+            repaired = _strict_state(state_path)
+            self.assertEqual(repaired["lexiconSeedVersion"], SEED_LEXICON_VERSION)
+            self.assertEqual(len({e["id"] for e in repaired["lexicon"]}), seed_count + 2)
+            self.assertEqual(len(list(self.data_dir.glob("state.corrupt-*.json"))), 1)
+            self.assertEqual(boot["project"]["title"], "迁移前项目")
+        finally:
+            self.stop_server(srv)
+
+    def test_5000_entry_legacy_state_with_duplicate_ids_loads_with_unique_ids(self):
+        """DATA-07：5000 条旧 state 词库存在 2500 对重复 id → 全部保留、确定性改名、只备份一次。"""
+        d = self.tmp / "dup5000"
+        d.mkdir(parents=True, exist_ok=True)
+        Storage(d)
+        state_path = d / "state.json"
+        state = _strict_state(state_path)
+        entries = [make_lex_entry(f"旧词{i:04d}", "action") for i in range(5000)]
+        for index, entry in enumerate(entries):
+            entry["id"] = f"legacy_{index // 2:04d}"
+        state["lexicon"] = entries
+        state["revision"] = 11
+        poisoned_bytes = json.dumps(state, ensure_ascii=False).encode("utf-8")
+        state_path.write_bytes(poisoned_bytes)
+
+        with self.assertLogs("zhangfa.storage", level="WARNING") as captured:
+            boot = Storage(d).bootstrap()
+        lexicon = boot["lexicon"]
+        ids = [entry["id"] for entry in lexicon]
+        self.assertEqual(len(lexicon), 5000)
+        self.assertEqual(len(set(ids)), 5000, "5000 条词库载入后 id 必须全部唯一")
+        self.assertEqual(
+            ids[:4],
+            ["legacy_0000", "legacy_0000-2", "legacy_0001", "legacy_0001-2"],
+            "确定性改名：首个保留原 id，后来者从 -2 起递增",
+        )
+        self.assertEqual(
+            {entry["word"] for entry in lexicon},
+            {f"旧词{i:04d}" for i in range(5000)},
+            "任何词条都不得丢失",
+        )
+        self.assertEqual(boot["revision"], 11)
+        self.assertIn("重复的词条 id", "\n".join(captured.output))
+        backups = list(d.glob("state.corrupt-*.json"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), poisoned_bytes)
+        repaired = _strict_state(state_path)
+        self.assertEqual(len(repaired["lexicon"]), 5000)
+        self.assertEqual([entry["id"] for entry in repaired["lexicon"]], ids)
+        self.assertEqual(repaired["revision"], 11)
+        self.assertEqual(repaired["lexiconSeedVersion"], SEED_LEXICON_VERSION)
+        again = Storage(d).bootstrap()
+        self.assertEqual([entry["id"] for entry in again["lexicon"]], ids, "二次加载 id 映射一致（幂等）")
+        self.assertEqual(len(list(d.glob("state.corrupt-*.json"))), 1, "二次加载不得再备份")
+        self.assertEqual(again["revision"], 11)
+
+
+class DataDirArgumentTests(_BaseFixCase):
+    """DATA-08：--data-dir 为空/纯空白时不得回落 CWD；应参数错误退出 2 且不创建任何文件。"""
+
+    def test_blank_data_dir_is_rejected_before_any_file_is_created(self):
+        cwd = (self.tmp / "blank-data-dir-cwd").resolve()
+        cwd.mkdir(parents=True, exist_ok=True)
+        env = os.environ.copy()
+        env.pop("ZHANGFA_DATA_DIR", None)
+        env.pop("ZHANGFA_ALLOWED_ORIGINS", None)
+        for value in ("   ", "", " \t  ", '""', ' "   " '):
+            with self.subTest(value=value):
+                proc = subprocess.run(
+                    [sys.executable, "-X", "utf8", str(APP_SCRIPT), "--no-window", "--port", "0", "--data-dir", value],
+                    cwd=str(cwd),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=40,
+                )
+                self.assertEqual(proc.returncode, 2, f"stdout={proc.stdout!r} stderr={proc.stderr!r}")
+                self.assertIn("--data-dir", proc.stderr)
+                self.assertIn("空白", proc.stderr)
+                self.assertEqual(list(cwd.iterdir()), [], f"--data-dir={value!r} 不得把当前工作目录当数据目录")
+                for leftover in ("state.json", "runtime.json", "app.log", "exports"):
+                    self.assertFalse((cwd / leftover).exists(), f"{leftover} 不应被创建于 CWD")
+
+    def test_blank_env_data_dir_is_ignored_and_falls_back_to_default(self):
+        sys.path.insert(0, str(ROOT))
+        try:
+            import app as app_module
+        finally:
+            sys.path.pop(0)
+        local = (self.tmp / "localappdata").resolve()
+        with mock.patch.dict(
+            os.environ,
+            {"ZHANGFA_DATA_DIR": "   ", "LOCALAPPDATA": str(local), "APPDATA": str(local)},
+        ):
+            candidates = app_module._data_dir_candidates(None)
+            self.assertEqual(candidates[0], (local / "Zhangfa").resolve())
+            self.assertNotEqual(candidates[0], Path.cwd().resolve())
+        with mock.patch.dict(os.environ, {"ZHANGFA_DATA_DIR": "   "}):
+            explicit = app_module._data_dir_candidates(str(self.tmp / "explicit-dir"))
+            self.assertEqual(explicit[0], (self.tmp / "explicit-dir").resolve())
+
+    def test_valid_explicit_data_dir_still_starts_and_exposes_meta(self):
+        app_dir = (self.tmp / "good-data-dir").resolve()
+        proc = _start_app(app_dir)
+        try:
+            runtime = _wait_app_ready(proc, app_dir)
+            boot = _decode(self.request("GET", "/api/bootstrap", port=runtime["port"])[2])
+            self.assertEqual(boot["meta"]["engineVersion"], ENGINE_VERSION)
+            self.assertEqual(boot["meta"]["version"], APP_VERSION)
+            self.assertEqual(boot["meta"]["dataDir"], str(app_dir))
+            self.assertEqual(boot["revision"], 0)
+            self.assertTrue((app_dir / "state.json").exists())
+        finally:
+            _stop_app(proc)
+
     def test_unrecoverable_state_is_backed_up_and_rebuilt(self):
         ref_lex_count = len(self.call("GET", "/api/bootstrap")[0]["lexicon"])
         cases = [
@@ -2201,13 +2935,14 @@ class Data04ConcurrencyTests(_BaseFixCase):
         self.assertNotIn("Traceback", payload.decode("utf-8", "replace"))
         self.assertEqual(state_path.read_bytes(), state_before)
 
-        # D) 落盘失败（os.replace OSError）→ 500「保存数据失败」，旧 state 不变、无 tmp 残留
+        # D) 落盘失败（os.replace OSError）→ 500「保存数据失败」，不回显原始异常文本，旧 state 不变、无 tmp 残留
         with mock.patch.object(storage_module.os, "replace", side_effect=OSError("模拟落盘失败")):
             status, _hdrs, payload = check_raw("失败D")
         self.assertEqual(status, 500, payload[:300])
         data = json.loads(payload.decode("utf-8"))
         self.assertIn("保存数据失败", data.get("error", ""))
-        self.assertIn("模拟落盘失败", data.get("error", ""))
+        self.assertIn("原文件未改动", data.get("error", ""))
+        self.assertNotIn("模拟落盘失败", payload.decode("utf-8", "replace"), "500 不得回显原始异常文本")
         self.assertNotIn("Traceback", payload.decode("utf-8", "replace"))
         self.assertEqual(state_path.read_bytes(), state_before, "落盘失败后 state.json 必须保持原样")
         self.assertEqual(list(self.data_dir.glob("state.json.*.tmp")), [], "失败后不得残留临时文件")
