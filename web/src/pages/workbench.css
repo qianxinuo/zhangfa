@@ -768,8 +768,8 @@
 }
 
 .wb-block__tools .wb-add-toggle {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   border: 1px solid var(--line-strong);
   border-radius: 9px;
   background: var(--paper-strong);
@@ -914,7 +914,7 @@
 }
 
 .wb-char-chip.chip {
-  min-height: 32px;
+  min-height: 36px;
   padding: 3px 4px 3px 11px;
   border-color: var(--line);
   border-radius: 10px;
@@ -944,8 +944,8 @@
 }
 
 .wb-char-chip .chip__remove {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   margin-left: 1px;
   border-radius: 6px;
   color: var(--ink-soft);
@@ -1213,7 +1213,7 @@
   appearance: none;
   display: block;
   width: 100%;
-  height: 22px;
+  height: 30px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -1515,6 +1515,7 @@
   align-items: flex-start;
   gap: 6px;
   min-width: 0;
+  min-height: 44px;
   padding: 7px 8px;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -1542,12 +1543,35 @@
 }
 
 .wb-position__radio {
-  flex-shrink: 0;
-  width: 13px;
-  height: 13px;
-  margin: 2px 0 0;
-  accent-color: var(--cinnabar);
+  /* 整张选项卡都是可点区域：原生 radio 透明覆盖，可见圆点由 ::before 重绘。 */
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
   cursor: pointer;
+}
+
+.wb-position__opt::before {
+  content: "";
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--paper-strong);
+  transition:
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.wb-position__opt.is-active::before {
+  border-color: var(--cinnabar);
+  box-shadow: inset 0 0 0 3px var(--paper-strong);
+  background: var(--cinnabar);
 }
 
 .wb-position__body {
@@ -1555,6 +1579,7 @@
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+  padding-left: 0;
 }
 
 .wb-position__opt-label {
@@ -1601,6 +1626,12 @@
 
 .wb-rule__detail.is-disabled .wb-position__opt.is-active .wb-position__opt-label {
   color: var(--ink-soft);
+}
+
+.wb-rule__detail.is-disabled .wb-position__opt.is-active::before {
+  border-color: var(--line-strong);
+  background: var(--paper-strong);
+  box-shadow: none;
 }
 
 .wb-subrule {
@@ -2304,7 +2335,7 @@
 .wb-pol__range {
   flex: 1;
   min-width: 0;
-  height: 22px;
+  height: 30px;
 }
 
 .wb-pol__value {
@@ -2575,7 +2606,10 @@
   }
 
   .wb-paper {
-    position: static;
+    /* Keep the stacked-paper pseudo-elements (::before/::after) anchored to
+       the manuscript sheet. `static` makes them resolve against the page
+       instead, covering the hero at <= 1100px. */
+    position: relative;
     top: auto;
     height: auto;
     min-height: 0;
@@ -2897,5 +2931,26 @@
 
   .wb-range:hover:not(:disabled)::-webkit-slider-thumb {
     transform: none;
+  }
+}
+
+/* 390px 手机 200% 缩放（约 195 CSS px）：稿纸工具条独占一行并允许换行，
+   防止「载入示例」按钮被纸面右缘裁掉。 */
+@media (max-width: 280px) {
+  .wb-sheet__tools {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: 2px 0;
+  }
+
+  .wb-sheet__tool-divider {
+    display: none;
+  }
+
+  .wb-sheet__tools .btn {
+    height: 36px;
+    padding: 0 6px;
+    font-size: 10.5px;
   }
 }

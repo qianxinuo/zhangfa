@@ -314,6 +314,7 @@ img, svg {
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-areas: "sidebar main";
   height: 100vh;
   width: 100%;
   overflow: hidden;
@@ -321,6 +322,7 @@ img, svg {
 }
 
 .sidebar {
+  grid-area: sidebar;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -656,6 +658,7 @@ img, svg {
 }
 
 .app-main {
+  grid-area: main;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -705,12 +708,16 @@ img, svg {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .topbar__path {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
   font-size: 11.5px;
   color: var(--muted);
   letter-spacing: 0.06em;
@@ -725,6 +732,9 @@ img, svg {
   color: var(--ink);
   font-weight: 600;
   letter-spacing: 0.08em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar__right {
@@ -738,6 +748,10 @@ img, svg {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-family: inherit;
+  line-height: 1.4;
   font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -746,6 +760,27 @@ img, svg {
   background: rgba(251, 248, 242, 0.72);
   border: 1px solid var(--line-soft);
   white-space: nowrap;
+}
+
+.topbar__save-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar__save--action {
+  cursor: pointer;
+  appearance: none;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.topbar__save--action:hover {
+  background: #f4d9d2;
+}
+
+.topbar__save--action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .topbar__save.is-saved {
@@ -1159,19 +1194,19 @@ img, svg {
 }
 
 .switch--sm {
-  width: 36px;
-  height: 20px;
+  width: 42px;
+  height: 24px;
 }
 
 .switch--sm .switch__thumb {
   top: 3px;
   left: 3px;
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
 }
 
 .switch--sm.is-on .switch__thumb {
-  transform: translateX(16px);
+  transform: translateX(18px);
 }
 
 /* --------------------------------------------------------------------------
@@ -1420,8 +1455,8 @@ img, svg {
 .chip__remove {
   display: inline-grid;
   place-items: center;
-  width: 21px;
-  height: 21px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: 6px;
@@ -1828,6 +1863,13 @@ img, svg {
   pointer-events: none;
 }
 
+/* App renders the viewport inside .app-main (after the topbar) so phones can show it
+   in-flow. Keep the desktop overlay fixed even though .app-main > * is relative. */
+.app-main > .toast-viewport {
+  position: fixed;
+  z-index: 2200;
+}
+
 .toast {
   pointer-events: auto;
   display: flex;
@@ -1872,7 +1914,11 @@ img, svg {
 
 .toast__action {
   flex-shrink: 0;
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 10px;
   border: 1px solid rgba(255, 240, 220, 0.25);
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.08);
@@ -1890,8 +1936,8 @@ img, svg {
   flex-shrink: 0;
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 7px;
@@ -2105,6 +2151,217 @@ img, svg {
 
   .page-container {
     padding: 18px 18px 36px;
+  }
+}
+
+/* At phone widths the breadcrumb previously painted underneath the save
+   capsule. Drop the decorative eyebrow, let the view label ellipsize, and at
+   the very narrow sizes keep only the current page name. */
+@media (max-width: 700px) {
+  .topbar {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .topbar__path {
+    gap: 5px;
+    letter-spacing: 0.03em;
+  }
+
+  .topbar__path svg {
+    flex-shrink: 0;
+  }
+
+  .topbar__path .topbar__eyebrow,
+  .topbar__path .topbar__dot {
+    display: none;
+  }
+
+  .topbar__save {
+    flex-shrink: 0;
+    gap: 4px;
+    padding: 4px 8px;
+    letter-spacing: 0.02em;
+  }
+}
+
+@media (max-width: 360px) {
+  .topbar {
+    gap: 6px;
+    padding: 0 10px;
+  }
+
+  .topbar__path > span:first-child,
+  .topbar__path > svg:first-of-type {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Phone / narrow tablet shell: the fixed 82px rail becomes a bottom tab bar.
+   The main column gets the full width (no more 82px gutter at 390/320), the
+   four entries stay 56px+ tall for touch, and the toast viewport moves into
+   the flow directly under the topbar so it can never cover filters or cards.
+   -------------------------------------------------------------------------- */
+@media (max-width: 900px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "main"
+      "sidebar";
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .app-main {
+    height: auto;
+    min-height: 0;
+  }
+
+  .sidebar {
+    flex-direction: row;
+    align-items: stretch;
+    width: 100%;
+    min-height: 0;
+    padding: 0;
+    background: linear-gradient(180deg, #202c26 0%, #1a231e 100%);
+    border-top: 1px solid rgba(245, 238, 224, 0.14);
+    box-shadow: 0 -14px 30px -20px rgba(10, 16, 12, 0.7);
+    overflow: visible;
+    z-index: 30;
+  }
+
+  .sidebar::before,
+  .sidebar::after,
+  .sidebar__brand,
+  .sidebar__rule,
+  .sidebar__spacer,
+  .sidebar__quote,
+  .sidebar__foot {
+    display: none;
+  }
+
+  .sidebar__nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 2px;
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+    overflow: visible;
+  }
+
+  .sidebar__nav-group {
+    display: contents;
+  }
+
+  .sidebar__section-label {
+    display: none;
+  }
+
+  .nav-item {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    width: 100%;
+    height: auto;
+    min-height: 56px;
+    padding: 6px 2px 5px;
+    border-radius: 12px;
+    text-align: center;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .nav-item.is-active::before {
+    left: 50%;
+    top: 0;
+    width: 22px;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    transform: translateX(-50%);
+  }
+
+  .nav-item__icon {
+    width: 26px;
+    height: 26px;
+  }
+
+  .nav-item__text {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0;
+  }
+
+  .nav-item__label {
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  .nav-item__hint {
+    display: none;
+  }
+
+  .nav-item__badge {
+    display: inline-grid;
+    position: absolute;
+    top: 2px;
+    left: calc(50% + 7px);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 9px;
+  }
+
+  .app-main > .toast-viewport {
+    position: static;
+    z-index: auto;
+    flex: 0 0 auto;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px 12px 0;
+    pointer-events: none;
+  }
+
+  .app-main > .toast-viewport .toast {
+    max-width: none;
+    width: 100%;
+    padding: 9px 8px 9px 12px;
+  }
+
+  .app-main > .toast-viewport .toast__action {
+    min-height: 32px;
+    padding: 4px 11px;
+    font-size: 12px;
+  }
+
+  .app-main > .toast-viewport .toast__close {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* 390px 手机 200% 缩放（约 195 CSS px）：四个标签仍要完整落在各自的格子里。 */
+@media (max-width: 280px) {
+  .nav-item {
+    padding: 5px 0 4px;
+  }
+
+  .nav-item__icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .nav-item__label {
+    font-size: 8.5px;
+    letter-spacing: 0;
   }
 }
 
