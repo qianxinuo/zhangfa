@@ -1155,15 +1155,77 @@ def _find_occurrences(text: str, names: Sequence[str]) -> list[tuple[int, str]]:
     return out
 
 
+# ---- 说话人归属：对象位 / 小句主语 -------------------------------------------
+# 名字前若出现这些“指向对象”的标记（且中间不跨标点），该名字是动作或言语的
+# 对象（如「林夏对周予说」「林夏看着周予说」），不能当作说话人。单字
+# 「看/望/盯」不在此列，避免把「看见林夏说」里作主语的林夏误判成对象。
+_OBJECT_BEFORE_RE = re.compile(
+    r"(?:"
+    r"走到|走近|走向|来到|凑近|靠近|面向|对着|冲着|朝着|向着|"
+    r"看向|望向|转向|瞥向|瞪向|扫向|指向|"
+    r"看着|望着|盯着|瞪着|瞟着|瞥着|打量着|端详着|凝视着|注视着|"
+    r"看了看|望了望|打量|端详|凝视|注视|"
+    r"瞥了|瞪了|扫了|瞟了|看了|望了|盯了|"
+    r"拉住|握住|扶住|抱住|搂住|挽着|牵着|拉着|握着|扶着|抱着|"
+    r"拍了拍|推了推|碰了碰|戳了戳|拉了拉|扯了扯|"
+    r"拍了|推了|碰了|戳了|拉了|扯了|拽了|"
+    r"叫住|喊住|拦住|拦下|拽住|扯住|"
+    r"告诉|嘱咐|叮嘱|吩咐|"
+    r"对|向|朝|冲|跟|给|问|喊|叫"
+    r")"
+    r"[^，。！？；：、,.!?;:\s“”「」『』\"']{0,8}$"
+)
+
+# 小句没有出现人名时，若以这些代词/指代开头，说明主语是“她/他/大家…”这类
+# 无法消解到具体角色的成分：宁可标记未归属，也不强行归给最近的人名。
+_SUBJECT_PRONOUN_STARTS: tuple[str, ...] = (
+    "她", "他", "它", "我", "你", "您", "咱",
+    "这", "那", "大家", "自己", "别人", "别的", "别处", "彼此", "对方",
+    "谁", "什么", "怎么", "怎样", "如何", "有人", "无人", "各自", "一切",
+    "众人", "双方", "其中", "其他", "其余",
+)
+
+# 小句里是否出现“说话”动作。裸「道」不计（「知道/难道」会误命中），其余
+# 说话动词要求后面是标点/空白/常见助词，避免「说明」「问路」之类误判。
+_CLAUSE_SPEECH_RE = re.compile(
+    r"(?:"
+    + "|".join(
+        sorted((re.escape(v) for v in _SPEECH_VERBS if v != "道"), key=len, reverse=True)
+    )
+    + r")(?=$|[，。！？；：、,.!?;:\s”」』着了])"
+)
+
+
+def _is_object_position(seq: str, pos: int) -> bool:
+    """seq[pos:] 处的名字是否处在“对/看着/走向…”引导的对象位置。"""
+    window = seq[max(0, pos - 16) : pos]
+    cut = 0
+    for i, ch in enumerate(window):
+        if ch in _CLAUSE_DELIMS:
+            cut = i + 1
+    return bool(_OBJECT_BEFORE_RE.search(window[cut:]))
+
+
 def _owned_speech(seq: str, pos: int, name: str, names: Sequence[str]) -> bool:
-    """判断 seq[pos:] 处的名字是否紧跟（8 字内）一个属于自己的说话动词。"""
+    """判断 seq[pos:] 处的名字是否在 16 字内接一个属于自己的说话动词。
+
+    「林夏看着周予说」「林夏对周予说」里，周予处在对象位，可以跳过继续
+    找说话动词；若中间出现的是另一个作主语的人名，则不归当前名字。
+    """
     j = pos + len(name)
-    limit = min(len(seq), j + 8)
+    limit = min(len(seq), j + 16)
     others = [n for n in names if n and n != name]
     while j < limit:
+        skipped = False
         for other in others:
             if seq.startswith(other, j):
+                if _is_object_position(seq, j):
+                    j += len(other)
+                    skipped = True
+                    break
                 return False
+        if skipped:
+            continue
         for verb in _SPEECH_VERBS:
             if seq.startswith(verb, j):
                 return True
@@ -1174,17 +1236,72 @@ def _owned_speech(seq: str, pos: int, name: str, names: Sequence[str]) -> bool:
     return False
 
 
+def _clause_owner(
+    clause: str, names: Sequence[str], default: str | None
+) -> tuple[str | None, bool]:
+    """判断小句主语：返回 (归属角色或 None, 是否出现显式主语)。
+
+    - 小句里有作主语的人名 → 该角色；
+    - 只有代词/指代开头 → 显式主语但无法消解（None）；
+    - 没有主语 → 继承上一小句的 owner（default）。
+    """
+    for pos, name in _find_occurrences(clause, names):
+        if not _is_object_position(clause, pos):
+            return name, True
+    head = clause.lstrip(" \t\u3000，、；：:。！？!?")
+    if head and head.startswith(_SUBJECT_PRONOUN_STARTS):
+        return None, True
+    return default, False
+
+
+def _suffix_clause_owners(
+    suffix: str, names: Sequence[str]
+) -> list[tuple[int, int, str | None, bool]]:
+    """按小句主语切分引号后的归属文字：返回 (a, b, owner, explicit)。"""
+    out: list[tuple[int, int, str | None, bool]] = []
+    prev: str | None = None
+    for a, b in _split_clauses(suffix):
+        owner, explicit = _clause_owner(suffix[a:b], names, prev)
+        out.append((a, b, owner, explicit))
+        if explicit or owner is not None:
+            prev = owner
+    return out
+
+
+def _speaker_from_suffix(suffix: str, names: Sequence[str]) -> str | None:
+    """从引号后的归属描写推说话人：先看含说话动词的小句主语，再看显式人名。
+
+    「“你好。”她低声说，周予没有回头。」里含说话动词的小句主语是“她”，
+    无法消解 → 返回 None，而不是把后文出现的人名周予当说话人。
+    """
+    clauses = _suffix_clause_owners(suffix, names)
+    for a, b, owner, _explicit in clauses:
+        probe = suffix[a:b].replace("知道", "").replace("难道", "")
+        if _CLAUSE_SPEECH_RE.search(probe):
+            return owner
+    for _a, _b, owner, explicit in clauses:
+        if explicit and owner is not None:
+            return owner
+    return None
+
+
 def _pick_speaker(prefix: str, suffix: str, names: Sequence[str]) -> str | None:
     """推断一句对白的说话人：引号前的名字优先，其次才看引号后的归属。
 
     同段连续多句对白（如 ``林夏说：“A。”周予说：“B。”``）里，两句之间的
     「周予说：」既在上一句的 suffix、又是下一句的 prefix。此时必须让 prefix
     优先，否则上一句会被下一句的说话人抢走。
+
+    判断名字是否在说话时，先剔除「对/看着/走向…」引导的对象位：“林夏对
+    周予说”“林夏看着周予说”里的周予是听者，说话人是林夏。
     """
     if not names:
         return None
-    pre = _find_occurrences(prefix, names)
-    suf = _find_occurrences(suffix, names)
+    pre = [
+        (pos, name)
+        for pos, name in _find_occurrences(prefix, names)
+        if not _is_object_position(prefix, pos)
+    ]
     pre_owners = [
         (len(prefix) - (pos + len(name)), pos, name)
         for pos, name in pre
@@ -1195,17 +1312,7 @@ def _pick_speaker(prefix: str, suffix: str, names: Sequence[str]) -> str | None:
         return pre_owners[0][2]
     if pre:
         return pre[0][1]
-    suf_owners = [
-        (pos, pos, name)
-        for pos, name in suf
-        if _owned_speech(suffix, pos, name, names)
-    ]
-    if suf_owners:
-        suf_owners.sort(key=lambda item: (item[0], item[1]))
-        return suf_owners[0][2]
-    if suf:
-        return suf[0][1]
-    return None
+    return _speaker_from_suffix(suffix, names)
 
 
 def _detect_colon_dialogue(text: str, names: Sequence[str]) -> dict | None:
@@ -2321,22 +2428,43 @@ def _build_polarity_check(
                     unattributed += 1
                 continue
 
-            # ② 归属区（prefix + attr_suffix）→ 说话人，source=attribution。
+            # ② 归属区（prefix + 引号后归属小句）→ 按小句主语归属，
+            # source=attribution。主语是代词/未消解时（owner=None）不强行
+            # 归给最近的人名：非场景词记未归属，场景词进场景桶。
             owner: str | None = None
+            owner_zone = False
             for line in lines:
-                speaker = line.get("speaker")
-                if speaker not in per_char:
-                    continue
-                for a, b in line.get("_attributionSpans", ()):
+                for a, b, cowner in line.get("_clauseOwners", ()):
                     if hs < b and he > a:
-                        owner = speaker
+                        owner = cowner
+                        owner_zone = True
                         break
-                if owner is not None:
+                if owner_zone:
                     break
-            if owner is not None:
-                hit = dict(base_hit)
-                hit["source"] = "attribution"
-                per_char[owner].append(hit)
+            if not owner_zone:
+                # 兼容无 _clauseOwners 的旧数据结构：整段归属区归说话人。
+                for line in lines:
+                    speaker = line.get("speaker")
+                    if speaker not in per_char:
+                        continue
+                    for a, b in line.get("_attributionSpans", ()):
+                        if hs < b and he > a:
+                            owner = speaker
+                            owner_zone = True
+                            break
+                    if owner_zone:
+                        break
+            if owner_zone:
+                if owner in per_char:
+                    hit = dict(base_hit)
+                    hit["source"] = "attribution"
+                    per_char[owner].append(hit)
+                elif mark["category"] == "scene":
+                    hit = dict(base_hit)
+                    hit["source"] = "attribution"
+                    scene_para_hits.setdefault(p_idx, []).append(hit)
+                else:
+                    unattributed += 1
                 continue
 
             # ③ 旁白：scene 类不分给角色，进入场景桶；其余归段落内最近角色名。
