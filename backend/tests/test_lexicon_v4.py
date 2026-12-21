@@ -1,9 +1,13 @@
-"""章法 v4 内置词库种子验收测试（V4_CONTRACT.md §2.3）。
+"""章法 v4 / v4.1 内置词库种子验收测试（V4_CONTRACT.md §2.3；v4.1 = ENG-03 场景库清理）。
 
-v4 在 v3（1972 条）基础上，从 28 篇原创语料人工筛选并逐条标注 432 条新词：
-- 旧 1972 条一条不改、顺序不变、ID 不变（规范化 JSON 哈希锁定），新词只追加在末尾；
-- 新词 432 条 ∈ [320, 450]，全部在语料中真实出现（attested），每条带匿名篇号 `note` 出处；
-- 7 库 / 54 个标签全覆盖新增；8 词性全覆盖新增；2 字词 ≥70%；1 字只收中性拟声词；
+v4 在 v3（1972 条）基础上，从 28 篇原创语料人工筛选并逐条标注 432 条新词。
+**v4.1（ENG-03）清退场景库 62 个代词/介词类虚词**：旧 1972 段原位替换 36 条场景词
+（20 代词 + 16 介词 → 真实场景词，条数/ID 位次不变），v4 段删除 26 条（12 代词 +
+14 泛方位）；总量 2378（v4 段 406 条）。因此 v4.1 的「旧 1972 段」哈希与 v4 不同。
+- 旧 1972 段：仅 36 条场景词原位替换，其余 1936 条顺序、ID 不变（规范化 JSON 哈希锁定）；
+  新词追加在末尾；
+- v4 段新词 406 条 ∈ [320, 450]，全部在语料中真实出现（attested），每条带匿名篇号 `note` 出处；
+- 7 库 / 54 个标签全覆盖新增；v4 新词词性 6 类（代词、介词/方位词已清退）；2 字词 ≥70%；1 字只收中性拟声词；
 - action/expression/appearance/scene 五级极性齐全；emotion/psyche/imagery 极性为 None；
 - 新增 12 条 contextSensitive（双例句）、15 条 speechAct、17 条 compositeAction；
 - build_lexicon 确定性/幂等；与 storage.validate_lexicon 兼容。
@@ -67,12 +71,13 @@ ID_PREFIXES = {
 }
 
 V3_BASELINE_TOTAL = 1972
-V4_TOTAL = 2404
-V4_NEW_TOTAL = 432
+V4_TOTAL = 2378
+V4_NEW_TOTAL = 406
 V4_NEW_MIN = 320
 V4_NEW_MAX = 450
-V3_BASELINE_SHA256 = "e115a962314abac017f052cedd3e1f592eb52fca546ed9612753ff43e7ed70b3"
-V4_FULL_SHA256 = "b1a2c2964d152377b7bed29a62e34e54f3539465e068c5362fe17c390dae6676"
+# v4.1 基线（ENG-03 清理后重算）：旧 1972 段哈希 + 全量哈希。
+V3_BASELINE_SHA256 = "af25fd6e3d932d4dc685c0e99e755ce36a5f01f4e5614cdcec875fed8617b320"
+V4_FULL_SHA256 = "25c4dd08dd1ee4823b52ce79639a30b3601dda2d4379c2bbfb4b49c378be505a"
 
 V3_OLD_COUNTS = {
     "emotion": 571, "action": 424, "expression": 194, "psyche": 153,
@@ -80,19 +85,19 @@ V3_OLD_COUNTS = {
 }
 V4_COUNTS = {
     "emotion": 664, "action": 517, "expression": 246, "psyche": 193,
-    "appearance": 188, "scene": 457, "imagery": 139,
+    "appearance": 188, "scene": 431, "imagery": 139,
 }
 V4_NEW_COUNTS = {
     "emotion": 93, "action": 93, "expression": 52, "psyche": 40,
-    "appearance": 48, "scene": 84, "imagery": 22,
+    "appearance": 48, "scene": 58, "imagery": 22,
 }
 V4_NEW_WORD_CLASSES = {
     "形容词": 101, "副词": 12, "名词": 127, "动词": 154,
-    "量词": 4, "代词": 12, "介词/方位词": 14, "拟声词": 8,
+    "量词": 4, "拟声词": 8,
 }
-V4_NEW_LENGTHS = {1: 3, 2: 356, 3: 40, 4: 33}
+V4_NEW_LENGTHS = {1: 3, 2: 330, 3: 40, 4: 33}
 V4_NEW_POLARITIES = {
-    None: 155, "neutral": 215, "weak_negative": 22,
+    None: 155, "neutral": 189, "weak_negative": 22,
     "weak_positive": 26, "strong_positive": 4, "strong_negative": 10,
 }
 V4_NEW_POLARITY_BY_CATEGORY = {
@@ -102,7 +107,7 @@ V4_NEW_POLARITY_BY_CATEGORY = {
                    "weak_positive": 4, "strong_positive": 1},
     "appearance": {"neutral": 27, "strong_positive": 1, "weak_positive": 11,
                    "weak_negative": 7, "strong_negative": 2},
-    "scene": {"neutral": 73, "weak_negative": 2, "weak_positive": 5,
+    "scene": {"neutral": 47, "weak_negative": 2, "weak_positive": 5,
               "strong_negative": 3, "strong_positive": 1},
 }
 V4_NEW_TAG_COUNTS = {
@@ -118,8 +123,8 @@ V4_NEW_TAG_COUNTS = {
     "expression": {"眉部": 2, "眼部": 4, "口唇": 27, "面部整体": 19},
     "psyche": {"认知": 13, "意志": 10, "动机": 9, "感知": 8},
     "appearance": {"容貌": 10, "体型": 3, "服饰": 13, "气质": 17, "伤残/特征": 5},
-    "scene": {"天象气候": 6, "时间节律": 10, "地理空间": 26, "光线色彩": 8,
-              "声响环境": 11, "氛围基调": 23},
+    "scene": {"天象气候": 6, "时间节律": 10, "地理空间": 12, "光线色彩": 8,
+              "声响环境": 11, "氛围基调": 11},
     "imagery": {"暗黑意象": 7, "哥特意象": 7, "宗教意象": 8},
 }
 
@@ -211,7 +216,7 @@ class _V4SeedCase(unittest.TestCase):
 
 class TestV4Metadata(_V4SeedCase):
     def test_version_total_and_new_volume(self) -> None:
-        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.0.0")
+        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.1.0")
         self.assertEqual(len(self.entries), V4_TOTAL)
         self.assertEqual(len(self.v3_entries), V3_BASELINE_TOTAL)
         self.assertEqual(len(self.new_entries), V4_NEW_TOTAL)
@@ -231,11 +236,19 @@ class TestV4Metadata(_V4SeedCase):
             self.assertEqual(len(self.by_cat_new[cat]), V4_NEW_COUNTS[cat], f"{cat} 新增数不符")
             self.assertEqual(counts[cat] - V3_OLD_COUNTS[cat], V4_NEW_COUNTS[cat])
 
-    def test_old_1972_prefix_is_exact(self) -> None:
-        """旧 1972 条一条不改、顺序不变：逐条相等 + 规范化 JSON 哈希锁定。"""
+    def test_scene_cleanup_baseline_is_locked(self) -> None:
+        """v4.1（ENG-03）：旧 1972 段仅 36 条场景词原位替换；哈希锁定 v4.1 基线。
+
+        20 个场景代词与 16 个纯介词替换为真实场景词，条数 1972 与 ID 位次不变；
+        被清退的 62 个词（含 v4 段的 12 代词 + 14 泛方位）在全库不得再出现。
+        """
         self.assertEqual(_canonical_sha256(self.v3_entries), V3_BASELINE_SHA256,
-                         "旧 1972 条前缀被改动（内容/字段/顺序/ID）")
+                         "v4.1 旧 1972 段基线被改动（内容/字段/顺序/ID）")
         self.assertEqual(_canonical_sha256(self.entries[:V3_BASELINE_TOTAL]), V3_BASELINE_SHA256)
+        self.assertEqual(len(seed.RETIRED_SCENE_WORDS), 62, "v4.1 应清退 62 个场景虚词")
+        builtin_words = {e["word"] for e in self.entries if e["category"] == "scene"}
+        self.assertEqual(builtin_words & set(seed.RETIRED_SCENE_WORDS), set(),
+                         "被清退的场景代词/介词仍在场景库中")
 
     def test_new_entries_appended_grouped_by_category(self) -> None:
         cats = [e["category"] for e in self.new_entries]
@@ -285,7 +298,7 @@ class TestV4SchemaAndIds(_V4SeedCase):
             self.assertRegex(note, _NOTE_RE, f"{where} note 格式不符：{note!r}")
             for legacy in ("sentiment", "modalityKind", "modality", "modalityTag"):
                 self.assertNotIn(legacy, e, f"{where} 残留旧字段 {legacy}")
-        # 每个新词都必须有出处（432/432）
+        # 每个新词都必须有出处（406/406）
         self.assertEqual(sum(1 for e in self.new_entries if e.get("note")), V4_NEW_TOTAL)
 
     def test_new_ids_continue_per_category(self) -> None:
@@ -377,18 +390,21 @@ class TestV4Coverage(_V4SeedCase):
     def test_new_word_class_coverage(self) -> None:
         dist = Counter(e["wordClass"] for e in self.new_entries)
         self.assertEqual(dict(dist), V4_NEW_WORD_CLASSES)
-        self.assertEqual(set(dist), set(WORD_CLASSES), "新词词性必须恰好覆盖 8 类")
-        for wc in WORD_CLASSES:
+        expected_classes = set(WORD_CLASSES) - {"代词", "介词/方位词"}
+        self.assertEqual(set(dist), expected_classes,
+                         "v4.1 新词词性覆盖 6 类：代词、介词/方位词已随场景清理清退")
+        for wc in expected_classes:
             self.assertGreaterEqual(dist[wc], 1, f"新增词中缺少词性 {wc}")
-        # 功能词类（按 v3 口径为满足 8 词性而收）必须有真实覆盖而非 1–2 个
-        for wc in ("量词", "代词", "介词/方位词", "拟声词"):
+        # 功能词类（量词 / 拟声词）必须有真实覆盖而非 1–2 个
+        for wc in ("量词", "拟声词"):
             self.assertGreaterEqual(dist[wc], 4, f"新增词性 {wc} 覆盖不足")
+        self.assertNotIn("代词", dist, "v4.1 内置新词不应再收代词")
 
     def test_length_distribution_two_char_priority(self) -> None:
         lens = Counter(len(e["word"]) for e in self.new_entries)
         self.assertEqual(dict(lens), V4_NEW_LENGTHS)
         self.assertGreaterEqual(lens[2] / V4_NEW_TOTAL, 0.70, "v4 新词 2 字占比须 ≥70%")
-        self.assertEqual(lens[2], 356)
+        self.assertEqual(lens[2], 330)
         self.assertLessEqual(lens.get(4, 0) / V4_NEW_TOTAL, 0.15, "4 字成语不应成为扩容主力")
         self.assertEqual(lens.get(5, 0) + lens.get(6, 0), 0)
         self.assertGreater(lens[2], sum(v for k, v in lens.items() if k != 2))
@@ -498,7 +514,7 @@ class TestV4DeterminismAndStorage(_V4SeedCase):
         notes = [e.get("note") for e in normalized if e.get("note")]
         self.assertEqual(len(notes), V4_NEW_TOTAL, "validate_lexicon 应保留 v4 note 字段")
         self.assertEqual(dict(Counter(e["category"] for e in normalized)), dict(seed.lexicon_counts()))
-        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", None), "4.0.0")
+        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", None), "4.1.0")
         self.assertEqual(storage.DEFAULT_LEXICON_VERSION, seed.DEFAULT_LEXICON_VERSION)
 
 

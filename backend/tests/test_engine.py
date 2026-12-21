@@ -57,6 +57,8 @@ REPORT_KEYS = {
     "paragraphCount",
     "stats",
     "shares",
+    # 4.2.0（ENG-09）：词库真实命中字数（与 shares[].matchedChars 归属区覆盖字数区分）。
+    "hitWordChars",
     "characters",
     "ruleChecks",
     "languageChecks",
@@ -75,6 +77,9 @@ REPORT_KEYS = {
     "aiPrompt",
     "markdown",
     "meta",
+    # 4.1.0（ENG-08）：报告元信息顶层镜像（旧报告可缺省，读取方应回退 meta.version / createdAt）。
+    "engineVersion",
+    "generatedAt",
 }
 
 # v2 新增 issue code（旧测试只关心 v1 规则问题时可用它过滤）。
@@ -229,9 +234,11 @@ class EngineTestCase(unittest.TestCase):
                     self.assertTrue(entry.get("contextNegative"), "语境敏感词须提供语境负面例句")
                 if entry.get("speechAct") is not None:
                     self.assertIn(entry["speechAct"], valid_speech_acts)
-        # 5 级极性都要有词条覆盖；新机制满足最低覆盖要求；8 词性全部出现。
+        # 5 级极性都要有词条覆盖；新机制满足最低覆盖要求；
+        # v4.1（ENG-03）起内置词库覆盖 7 类词性，代词已随场景库清退（8 类枚举仍保留供自定义词条）。
         self.assertEqual({e["polarity"] for e in lex if e["category"] in polar_categories}, set(POLARITIES))
-        self.assertEqual({e["wordClass"] for e in lex}, WORD_CLASSES)
+        self.assertEqual({e["wordClass"] for e in lex}, WORD_CLASSES - {"代词"})
+        self.assertNotIn("代词", {e["wordClass"] for e in lex})
         self.assertGreaterEqual(sum(1 for e in lex if e.get("contextSensitive")), 15)
         self.assertGreaterEqual(sum(1 for e in lex if e.get("speechAct")), 12)
         self.assertGreaterEqual(sum(1 for e in lex if e.get("compositeAction")), 15)
@@ -896,7 +903,9 @@ class EngineTestCase(unittest.TestCase):
         self.assertEqual(report["chapterLabel"], "第一章 · 潮声")
         self.assertEqual(report["articleSnapshot"], sample_article())
         self.assertEqual(report["meta"]["engine"], "zhangfa-engine")
-        self.assertEqual(report["meta"]["version"], "4.0.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
+        self.assertEqual(report["engineVersion"], "4.2.0")
+        self.assertEqual(report["generatedAt"], "2026-01-02T03:04:05")
         self.assertTrue(report["meta"]["methodNote"])
         self.assertIsInstance(report["score"], int)
         self.assertTrue(0 <= report["score"] <= 100)
@@ -961,7 +970,10 @@ class EngineTestCase(unittest.TestCase):
             "句式多样性",
             "言语行为",
             "语境敏感",
-            "7 库 / 8 词性",
+            "7 库 / 7 词性",
+            "## 报告元信息",
+            "引擎版本（engineVersion）：4.2.0",
+            "生成时间（generatedAt）：2026-01-02T03:04:05",
             "## 一、作品信息",
             "## 四、待改进问题",
             "## 六、原文",
@@ -1012,14 +1024,15 @@ class EngineTestCase(unittest.TestCase):
 
         # v3 默认配置下分数落在合理区间（良好档）：中性词偏高 + 两角色/两场景的 5 级倾向
         # 按 35/20/45 与 20/20/60 的严格目标判定，故为 error 与 warning 并存。
-        self.assertEqual(report["score"], 76)
+        self.assertEqual(report["score"], 77)
         self.assertGreaterEqual(report["score"], 70)
         self.assertLessEqual(report["score"], 85)
         self.assertEqual(report["verdict"], "good")
         self.assertEqual(report["verdictLabel"], "良好")
-        self.assertEqual(len(report["issues"]), 14)
+        # 4.2.0（ENG-10）：同一 pattern 的 9 个滑窗违规合并为 1 条 issue，句式多样性 issue 3 → 2 条，总 issue 13 → 12。
+        self.assertEqual(len(report["issues"]), 12)
         self.assertEqual(sum(1 for i in report["issues"] if i["severity"] == "error"), 6)
-        self.assertEqual(sum(1 for i in report["issues"] if i["severity"] == "warning"), 8)
+        self.assertEqual(sum(1 for i in report["issues"] if i["severity"] == "warning"), 6)
         self.assertEqual(
             [(i["code"], i["severity"]) for i in report["issues"]],
             [
@@ -1030,8 +1043,6 @@ class EngineTestCase(unittest.TestCase):
                 ("polarity_scene", "error"),
                 ("polarity_scene", "error"),
                 ("sentiment_share", "warning"),
-                ("word_repeat_share", "warning"),
-                ("sentence_diversity", "warning"),
                 ("sentence_diversity", "warning"),
                 ("sentence_diversity", "warning"),
                 ("name_tag", "warning"),
@@ -1048,25 +1059,31 @@ class EngineTestCase(unittest.TestCase):
         for issue in report["issues"]:
             self.assertTrue(issue["id"] and issue["title"] and issue["detail"] and issue["suggestion"])
             self.assertIn(issue["severity"], ("error", "warning", "info"))
-        # 句式多样性 issue 固定 warning，最多 3 条，且都指向违规窗口。
+        # 句式多样性 issue 固定 warning：pattern 的 9 个窗口合并为 1 条，opening 的 11 个窗口合并为 1 条。
         diversity_issues = [i for i in report["issues"] if i["code"] == "sentence_diversity"]
-        self.assertEqual(len(diversity_issues), 3)
+        self.assertEqual(len(diversity_issues), 2)
         self.assertTrue(all(i["severity"] == "warning" for i in diversity_issues))
-        self.assertEqual([i["paragraphIndex"] for i in diversity_issues], [2, 3, 1])
+        self.assertEqual([i["paragraphIndex"] for i in diversity_issues], [2, 1])
         self.assertEqual(
             [i["title"] for i in diversity_issues],
             [
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「人物/代词开头式」在 5 段内出现 3 次",
+                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 9 个窗口 / 涉及 12 句）",
+                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次（命中 11 个窗口 / 涉及 15 段）",
             ],
         )
+        self.assertEqual([(i["windowCount"], i["lineCount"]) for i in diversity_issues], [(9, 12), (11, 15)])
+        # 合并保留原始逐窗明细，且 detail/title 给出汇总口径。
+        self.assertEqual(len(report["sentenceDiversity"]["patternViolations"]), 9)
+        self.assertEqual(len(report["sentenceDiversity"]["openingViolations"]), 11)
+        self.assertIn("共命中 9 个违规窗口，涉及第 1–12 句对白，单窗最多重复 5 次", diversity_issues[0]["detail"])
+        self.assertIn("共命中 11 个违规窗口，涉及第 2–16 段，单窗最多出现 5 次", diversity_issues[1]["detail"])
+        self.assertIn("逐窗：第 1–5 句（5 次）", diversity_issues[0]["detail"])
         # 句首锚点 issue 来自段落窗口，无对白 start/end。
-        self.assertEqual([(i.get("start"), i.get("end")) for i in diversity_issues], [(27, 75), (12, 73), (None, None)])
+        self.assertEqual([(i.get("start"), i.get("end")) for i in diversity_issues], [(27, 75), (None, None)])
 
         # 配比：目标贴近实测（±5pp），合计 100，全部 pass。
         target = {"dialogue": 55, "narration": 15, "action": 15, "modality": 6, "scene": 9}
-        actual = {"dialogue": 54, "narration": 12, "action": 16, "modality": 7, "scene": 11}
+        actual = {"dialogue": 54, "narration": 13, "action": 16, "modality": 7, "scene": 10}
         shares = self.shares(report)
         for key in ("dialogue", "narration", "action", "modality", "scene"):
             self.assertEqual(shares[key]["target"], target[key], key)
@@ -1137,18 +1154,18 @@ class EngineTestCase(unittest.TestCase):
 
         # 标签与极性：7 库均有稳定命中；只有带极性 4 库进入情绪三桶。
         tags = {tag["category"]: tag for tag in report["tags"]}
-        self.assertEqual([tags[c]["hits"] for c in CATEGORIES], [19, 28, 28, 1, 2, 38, 0])
+        self.assertEqual([tags[c]["hits"] for c in CATEGORIES], [19, 28, 28, 1, 2, 28, 0])
         self.assertEqual(
             report["stats"]["categoryHits"],
-            {"emotion": 19, "action": 28, "expression": 28, "psyche": 1, "appearance": 2, "scene": 38, "imagery": 0},
+            {"emotion": 19, "action": 28, "expression": 28, "psyche": 1, "appearance": 2, "scene": 28, "imagery": 0},
         )
-        self.assertEqual(report["stats"]["totalHits"], 116)
-        self.assertEqual(report["stats"]["sentiment"], {"positive": 10, "negative": 8, "neutral": 78})
-        self.assertEqual(report["stats"]["polarityHits"], 96)
-        self.assertEqual(sum(report["stats"]["sentiment"].values()), 96)
+        self.assertEqual(report["stats"]["totalHits"], 106)
+        self.assertEqual(report["stats"]["sentiment"], {"positive": 10, "negative": 8, "neutral": 68})
+        self.assertEqual(report["stats"]["polarityHits"], 86)
+        self.assertEqual(sum(report["stats"]["sentiment"].values()), 86)
         self.assertEqual(
             report["stats"]["polarity"],
-            {"strong_positive": 1, "weak_positive": 9, "neutral": 78, "weak_negative": 8, "strong_negative": 0},
+            {"strong_positive": 1, "weak_positive": 9, "neutral": 68, "weak_negative": 8, "strong_negative": 0},
         )
         for category in CATEGORIES:
             self.assertEqual(sum(w["count"] for w in tags[category]["words"]), tags[category]["hits"])
@@ -1194,9 +1211,9 @@ class EngineTestCase(unittest.TestCase):
             self.assertTrue(group["detail"])
         self.assertEqual(
             (polarity["characters"][0]["totalHits"], polarity["characters"][1]["totalHits"]),
-            (39, 34),
+            (34, 30),
         )
-        self.assertEqual([s["totalHits"] for s in polarity["scenes"]], [14, 8])
+        self.assertEqual([s["totalHits"] for s in polarity["scenes"]], [13, 8])
         self.assertEqual([s["paragraphIndexes"] for s in polarity["scenes"]], [[0, 1, 2], [15]])
         self.assertEqual(polarity["unattributed"], 1)
         self.assertIn("未通过", polarity["detail"])
@@ -1250,7 +1267,8 @@ class EngineTestCase(unittest.TestCase):
         )
 
         # 统计与汇总：5 配比 + 2 角色 + 3 规则 + 6 语言项 + 极性组/多样性等 enabled 项。
-        self.assertEqual((report["stats"]["pass"], report["stats"]["warn"], report["stats"]["fail"]), (9, 4, 3))
+        # v4.1（ENG-03 清理后）：word_repeat_share 由 warn 转 pass → 10 pass / 3 warn / 3 fail。
+        self.assertEqual((report["stats"]["pass"], report["stats"]["warn"], report["stats"]["fail"]), (10, 3, 3))
         self.assertEqual(len(report["strengths"]), 4)
         self.assertTrue(2 <= len(report["strengths"]) <= 4)
         self.assertEqual(len(report["suggestions"]), 5)
@@ -1258,8 +1276,11 @@ class EngineTestCase(unittest.TestCase):
         # 建议文案不应出现“引号引号前”这类拼接瑕疵。
         self.assertTrue(all("引号引号" not in s for s in report["suggestions"]))
         self.assertTrue(report["summary"])
-        self.assertIn("76", report["summary"])
-        self.assertIn("6 项未通过", report["summary"])
+        self.assertIn("77", report["summary"])
+        # v4.1（ENG-06）：summary 区分「错误/提醒」与「语言校验未通过」两个口径。
+        # 4.2.0（ENG-10）：句式多样性 issues 3 → 2，提醒数 7 → 6。
+        self.assertIn("6 项错误、6 项提醒（共 12 项问题）", report["summary"])
+        self.assertIn("语言校验 6 项中 3 项通过、3 项未通过", report["summary"])
 
 
 def sample_article() -> str:
@@ -1481,7 +1502,7 @@ class EngineV2TestCase(unittest.TestCase):
             {"shareEnabled": True, "shareLimit": 25, "countEnabled": True, "countLimit": 10},
         )
 
-    # -- 默认 demo 快照（v4：77 / good / 10 pass 3 warn 3 fail）----------------
+    # -- 默认 demo 快照（v4.1：77 / good / 10 pass 3 warn 3 fail）---------------
     def test_v2_02_default_demo_snapshot(self):
         report = engine.analyze(
             samples.build_demo_project(),
@@ -1489,21 +1510,21 @@ class EngineV2TestCase(unittest.TestCase):
             report_id="rep_v2_demo",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual((report["score"], report["verdict"]), (76, "good"))
+        self.assertEqual((report["score"], report["verdict"]), (77, "good"))
         self.assertEqual(report["verdictLabel"], "良好")
         stats = report["stats"]
-        self.assertEqual((stats["pass"], stats["warn"], stats["fail"]), (9, 4, 3))
-        self.assertEqual(stats["totalHits"], 116)
+        self.assertEqual((stats["pass"], stats["warn"], stats["fail"]), (10, 3, 3))
+        self.assertEqual(stats["totalHits"], 106)
         self.assertEqual((stats["dialogueCount"], stats["dialogueChars"], stats["nonDialogueChars"]), (13, 582, 495))
-        self.assertEqual(stats["sentiment"], {"positive": 10, "negative": 8, "neutral": 78})
+        self.assertEqual(stats["sentiment"], {"positive": 10, "negative": 8, "neutral": 68})
         self.assertEqual(
             stats["polarity"],
-            {"strong_positive": 1, "weak_positive": 9, "neutral": 78, "weak_negative": 8, "strong_negative": 0},
+            {"strong_positive": 1, "weak_positive": 9, "neutral": 68, "weak_negative": 8, "strong_negative": 0},
         )
-        self.assertEqual(stats["polarityHits"], 96)
+        self.assertEqual(stats["polarityHits"], 86)
         self.assertEqual(
             stats["categoryHits"],
-            {"emotion": 19, "action": 28, "expression": 28, "psyche": 1, "appearance": 2, "scene": 38, "imagery": 0},
+            {"emotion": 19, "action": 28, "expression": 28, "psyche": 1, "appearance": 2, "scene": 28, "imagery": 0},
         )
 
         checks = report["languageChecks"]
@@ -1525,18 +1546,18 @@ class EngineV2TestCase(unittest.TestCase):
         self.assertTrue(all(c["enabled"] for c in checks))
         self.assertEqual(
             [c["status"] for c in checks],
-            ["fail", "warn", "pass", "pass", "fail", "fail"],
+            ["fail", "pass", "pass", "pass", "fail", "fail"],
         )
         self.assertNotIn("informal", [c["key"] for c in checks])
 
         sent = report["sentimentCheck"]
-        self.assertEqual((sent["status"], sent["countedHits"], sent["totalHits"]), ("fail", 96, 96))
+        self.assertEqual((sent["status"], sent["countedHits"], sent["totalHits"]), ("fail", 86, 86))
         self.assertEqual(
             [(r["key"], r["target"], r["actual"], r["diff"], r["count"], r["status"]) for r in sent["rows"]],
             [
-                ("positive", 25, 11, -14, 10, "fail"),
-                ("neutral", 55, 81, 26, 78, "fail"),
-                ("negative", 20, 8, -12, 8, "warn"),
+                ("positive", 25, 12, -13, 10, "fail"),
+                ("neutral", 55, 79, 24, 68, "fail"),
+                ("negative", 20, 9, -11, 8, "warn"),
             ],
         )
         # 旧三桶情感只统计带极性的 4 库（动作/神态表情/外貌描写/场景），
@@ -1545,9 +1566,12 @@ class EngineV2TestCase(unittest.TestCase):
         self.assertEqual(stats["polarityHits"], sent["countedHits"])
 
         rep = report["repetition"]
-        self.assertEqual((rep["share"]["enabled"], rep["share"]["limit"], rep["share"]["status"]), (True, 25, "warn"))
-        self.assertIn("超限", rep["share"]["detail"])
-        self.assertIn("这么", rep["share"]["detail"])
+        # v4.1（ENG-03）：场景库清退代词/介词后，最高单类词频占比降到 18%（声音 7/39），不再超限。
+        self.assertEqual((rep["share"]["enabled"], rep["share"]["limit"], rep["share"]["status"]), (True, 25, "pass"))
+        self.assertIn("未超限", rep["share"]["detail"])
+        self.assertIn("最高为「神态表情·声音」18%（7/39，名词）", rep["share"]["detail"])
+        self.assertNotIn("word_repeat_share", [i["code"] for i in report["issues"]])
+        self.assertEqual([i for i in rep["share"]["items"] if i["over"]], [])
         self.assertEqual((rep["count"]["enabled"], rep["count"]["limit"], rep["count"]["status"]), (True, 10, "pass"))
         self.assertIn("最高为「神态表情·声音」7 次", rep["count"]["detail"])
         self.assertEqual((rep["count"]["minWordLength"], rep["count"]["overCount"]), (2, 0))
@@ -1555,7 +1579,7 @@ class EngineV2TestCase(unittest.TestCase):
         euro = report["europeanized"]
         self.assertEqual(
             (euro["enabled"], euro["total"], euro["status"], euro["penalized"]),
-            (True, 0, "pass", True),
+            (True, 0, "pass", False),
         )
         self.assertEqual(
             [p["key"] for p in euro["patterns"]],
@@ -1586,8 +1610,6 @@ class EngineV2TestCase(unittest.TestCase):
                 ("polarity_scene", "error"),
                 ("polarity_scene", "error"),
                 ("sentiment_share", "warning"),
-                ("word_repeat_share", "warning"),
-                ("sentence_diversity", "warning"),
                 ("sentence_diversity", "warning"),
                 ("sentence_diversity", "warning"),
                 ("name_tag", "warning"),
@@ -1595,7 +1617,7 @@ class EngineV2TestCase(unittest.TestCase):
                 ("attach_adjective", "warning"),
             ],
         )
-        # 句式多样性 issue 上限 3 条：9 个 pattern 窗口 + 11 个 opening 窗口 = 20 条违规。
+        # 4.2.0（ENG-10）：9 个 pattern 窗口合并为 1 条、11 个 opening 窗口合并为 1 条；逐窗违规仍保留 20 条。
         diversity = report["sentenceDiversity"]
         self.assertEqual(
             (diversity["enabled"], diversity["status"], diversity["totalLines"], diversity["maxRepeat"]),
@@ -1608,7 +1630,7 @@ class EngineV2TestCase(unittest.TestCase):
         self.assertEqual((len(polarity["characters"]), len(polarity["scenes"])), (2, 2))
         self.assertTrue(all(g["status"] == "fail" for g in polarity["characters"] + polarity["scenes"]))
         self.assertFalse(self.v2_euro_issues(report))
-        self.assertEqual(report["meta"]["version"], "4.0.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
 
     # -- C1 词性占比 ------------------------------------------------------------
     def test_v2_03_sentiment_three_states(self):
@@ -1987,13 +2009,20 @@ class EngineV2TestCase(unittest.TestCase):
 
     # -- C3 欧化句式 ------------------------------------------------------------
     def test_v2_08_europeanized_patterns_positive_and_negative(self):
+        # 4.1.0（ENG-02/04）：高置信度四类（长定语 / 的·地·得 / 万能动词 / ……之一）命中 1–4 处仍是提醒（warn）；
+        # 「当……时」降为低置信度提示（info）：只提示、不计分、不判 fail，语言校验记 pass。
         for key, article, expected in V2_EURO_EACH_PATTERN:
+            low = key == "dang_shi"
             with self.subTest(pattern=key, article=article):
                 report = self.v2_report(article, [])
                 euro = report["europeanized"]
-                self.assertEqual((euro["enabled"], euro["total"], euro["status"], euro["penalized"]), (True, 1, "warn", True))
+                self.assertEqual(
+                    (euro["enabled"], euro["total"], euro["highTotal"], euro["lowTotal"], euro["status"], euro["penalized"]),
+                    (True, 1, 0 if low else 1, 1 if low else 0, "pass" if low else "warn", not low),
+                )
                 pattern = next(p for p in euro["patterns"] if p["key"] == key)
-                self.assertEqual(pattern["status"], "warn")
+                self.assertEqual(pattern["confidence"], "low" if low else "high")
+                self.assertEqual((pattern["status"], pattern["highCount"], pattern["lowCount"]), ("pass" if low else "warn", 0 if low else 1, 1 if low else 0))
                 self.assertEqual(pattern["count"], 1)
                 self.assertEqual(
                     [(o["start"], o["end"], o["text"]) for o in pattern["occurrences"]],
@@ -2002,6 +2031,7 @@ class EngineV2TestCase(unittest.TestCase):
                 for occ in pattern["occurrences"]:
                     self.assertEqual(article[occ["start"]:occ["end"]], occ["text"])
                     self.assertEqual(occ["paragraphIndex"], 0)
+                    self.assertEqual(occ["confidence"], "low" if low else "high")
                 self.assertTrue(pattern["note"] if "note" in pattern else True)
                 self.assertIn("启发式", euro["methodNote"])
                 self.assertIn("人工复核", euro["methodNote"])
@@ -2010,37 +2040,50 @@ class EngineV2TestCase(unittest.TestCase):
                 issues = self.v2_euro_issues(report)
                 self.assertEqual([i["code"] for i in issues], [f"europeanized_{key}"])
                 issue = issues[0]
-                self.assertEqual(issue["severity"], "warning")
-                self.assertEqual(issue["title"], f"欧化句式：{pattern['label']}（1 处）")
+                if low:
+                    self.assertEqual(issue["severity"], "info")
+                    self.assertEqual(issue["title"], f"欧化风格提示（低置信度）：{pattern['label']}（1 处）")
+                    self.assertIn("低置信度提示（1 处）：仅提示、不计分", issue["detail"])
+                else:
+                    self.assertEqual(issue["severity"], "warning")
+                    self.assertEqual(issue["title"], f"欧化句式：{pattern['label']}（1 处）")
+                    self.assertIn("≥5 处判未通过（fail）", issue["detail"])
                 self.assertEqual(issue["excerpt"], expected[0][2])
                 self.assertEqual((issue["paragraphIndex"], issue["start"], issue["end"]), (0, expected[0][0], expected[0][1]))
                 self.assertEqual(issue["suggestion"], pattern["suggestion"])
                 self.assertIn("共检出 1 处", issue["detail"])
                 self.assertIn(f"「{expected[0][2]}」", issue["detail"])
+                lc = next(c for c in report["languageChecks"] if c["key"] == "europeanized")
+                self.assertEqual(lc["status"], "pass" if low else "warn")
 
         # 普通文本：五类均 0 命中，无欧化问题。
         for text in V2_EURO_NEGATIVE_TEXTS:
             with self.subTest(negative=text):
                 report = self.v2_report(text, [])
                 euro = report["europeanized"]
-                self.assertEqual((euro["total"], euro["status"], euro["penalized"]), (0, "pass", True))
+                self.assertEqual((euro["total"], euro["highTotal"], euro["lowTotal"], euro["status"], euro["penalized"]), (0, 0, 0, "pass", False))
                 self.assertTrue(all(p["count"] == 0 and p["occurrences"] == [] and p["status"] == "pass" for p in euro["patterns"]))
                 self.assertIn("未检出五类欧化句式", euro["detail"])
                 self.assertFalse(self.v2_euro_issues(report))
 
         # 同段多处：count 累计、occurrences 全部列出、issue 取首条坐标、excerpt 为首句。
+        # 4.1.0 起两处「当……时」都只是低置信度提示：total 2、highTotal 0、校验 pass、不计分。
         article = "当他推开那扇沉重的木门时，屋里一片寂静。当他走进房间时，所有人都站了起来。"
         report = self.v2_report(article, [])
         euro = report["europeanized"]
-        self.assertEqual((euro["total"], euro["status"]), (2, "warn"))
+        self.assertEqual((euro["total"], euro["highTotal"], euro["lowTotal"]), (2, 0, 2))
+        self.assertEqual((euro["status"], euro["penalized"]), ("pass", False))
         pattern = next(p for p in euro["patterns"] if p["key"] == "dang_shi")
+        self.assertEqual((pattern["status"], pattern["confidence"]), ("pass", "low"))
         self.assertEqual([o["text"] for o in pattern["occurrences"]], ["当他推开那扇沉重的木门时", "当他走进房间时"])
         second_start = article.index("当他走进房间时")
         self.assertEqual([(o["start"], o["end"]) for o in pattern["occurrences"]], [(0, 12), (second_start, second_start + 7)])
         for occ in pattern["occurrences"]:
             self.assertEqual(article[occ["start"]:occ["end"]], occ["text"])
         issue = self.v2_euro_issues(report)[0]
-        self.assertEqual(issue["title"], "欧化句式：当……时（2 处）")
+        self.assertEqual(issue["severity"], "info")
+        self.assertEqual(issue["title"], "欧化风格提示（低置信度）：当……时（2 处）")
+        self.assertIn("共检出 2 处", issue["detail"])
         self.assertEqual((issue["excerpt"], issue["paragraphIndex"], issue["start"], issue["end"]), ("当他推开那扇沉重的木门时", 0, 0, 12))
 
         # 段落偏移：occurrence / issue 用段内偏移和段落序号。
@@ -2049,6 +2092,7 @@ class EngineV2TestCase(unittest.TestCase):
         occ = pattern["occurrences"][0]
         self.assertEqual((occ["paragraphIndex"], occ["start"], occ["end"], occ["text"]), (1, 0, 7, "当他走进房间时"))
         issue = self.v2_euro_issues(report)[0]
+        self.assertEqual(issue["severity"], "info")
         self.assertEqual((issue["paragraphIndex"], issue["start"], issue["end"], issue["excerpt"]), (1, 0, 7, "当他走进房间时"))
 
     def test_v2_09_europeanized_informal_downgrade_and_scoring(self):
@@ -2058,53 +2102,134 @@ class EngineV2TestCase(unittest.TestCase):
             "林夏说：“当他走进房间时，他坐下了。当他离开房间时，他停住了。当房间的灯亮起时，他笑了。"
             "当房间安静下来时，灯灭了。当房间的门被推开时，他走了。”"
         )
-        # 严谨口径：1 处（1–4）提醒 -> 95 分；5 处（≥5）未通过 -> 89 分。
+        high = "林夏说：“当他走进房间时，她慢慢的说，走吧。”"  # 1 处高置信度（de_chain）+ 1 处低置信度（dang_shi）
+        # 4.1.0（ENG-02/04）：低置信度「当……时」无论 1 处还是 5 处，都只作 info 提示、不判 fail、不计分；
+        # 高置信度保留原判定线：1–4 处 warn、≥5 处 fail；allowInformal 只改变提示的展示方式
+        # （issue 的 warning → info 与文案），不改变 status、score、penalized，不再让规则在 fail/pass 间翻转。
         # v3 起 polarity / sentence_diversity 在 v2_base 中禁用，只保留 4 项启用的语言校验。
         base_checks = [("sentiment_share", "pass"), ("word_repeat_share", "pass"), ("word_repeat_count", "pass")]
-        for article, expected_total, expected_score, expected_status, expected_stats in (
-            (one, 1, 95, "warn", (2, 1, 0)),
-            (five, 5, 89, "fail", (2, 0, 1)),
-        ):
-            with self.subTest(article=article[:8], allow=False):
-                report = self.v2_report(article, lexicon, rules={"allowInformal": False})
-                euro = report["europeanized"]
-                self.assertEqual((euro["total"], euro["status"], euro["penalized"]), (expected_total, expected_status, True))
-                self.assertEqual(report["score"], expected_score)
-                self.assertEqual(report["verdict"], "excellent")
-                stats = report["stats"]
-                self.assertEqual((stats["pass"], stats["warn"], stats["fail"]), expected_stats)
-                checks = report["languageChecks"]
-                self.assertEqual(
-                    [(c["key"], c["status"]) for c in checks],
-                    base_checks + [("europeanized", expected_status), ("polarity", "pass"), ("sentence_diversity", "pass")],
-                )
-                self.assertEqual([c["enabled"] for c in checks], [True, False, False, True, False, False])
-                issues = report["issues"]
-                self.assertEqual([(i["code"], i["severity"]) for i in issues], [("europeanized_dang_shi", "warning")])
-                self.assertIn(f"（{expected_total} 处）", issues[0]["title"])
-                self.assertIn(f"共检出 {expected_total} 处", issues[0]["detail"])
+        for article, expected_total in ((one, 1), (five, 5)):
+            for allow in (False, True):
+                with self.subTest(article=article[:8], allow=allow):
+                    report = self.v2_report(article, lexicon, rules={"allowInformal": allow})
+                    euro = report["europeanized"]
+                    self.assertEqual((euro["total"], euro["highTotal"], euro["lowTotal"]), (expected_total, 0, expected_total))
+                    self.assertEqual((euro["status"], euro["penalized"]), ("pass", False))
+                    self.assertEqual(report["score"], 100)
+                    self.assertEqual(report["verdict"], "excellent")
+                    stats = report["stats"]
+                    self.assertEqual((stats["pass"], stats["warn"], stats["fail"]), (3, 0, 0))
+                    checks = report["languageChecks"]
+                    self.assertEqual(
+                        [(c["key"], c["status"]) for c in checks],
+                        base_checks + [("europeanized", "pass"), ("polarity", "pass"), ("sentence_diversity", "pass")],
+                    )
+                    self.assertEqual([c["enabled"] for c in checks], [True, False, False, True, False, False])
+                    issues = report["issues"]
+                    self.assertEqual([(i["code"], i["severity"]) for i in issues], [("europeanized_dang_shi", "info")])
+                    self.assertIn("低置信度", issues[0]["title"])
+                    self.assertIn(f"（{expected_total} 处）", issues[0]["title"])
+                    self.assertIn(f"共检出 {expected_total} 处", issues[0]["detail"])
+                    self.assertIn("仅提示、不计分", issues[0]["detail"])
+                    self.assertEqual(issues[0]["excerpt"], "当他走进房间时")
+                    self.assertEqual((issues[0]["paragraphIndex"], issues[0]["start"], issues[0]["end"]), (0, 5, 12))
+                    self.assertEqual(len(next(p for p in euro["patterns"] if p["key"] == "dang_shi")["occurrences"]), expected_total)
+                    if allow:
+                        self.assertIn("已允许非正式表达", euro["detail"])
+                        self.assertIn("不改变校验结论", issues[0]["detail"])
+                    else:
+                        self.assertNotIn("已允许非正式表达", euro["detail"])
 
-            with self.subTest(article=article[:8], allow=True):
-                report = self.v2_report(article, lexicon, rules={"allowInformal": True})
+        # 高置信度命中 1 处记 warn（提醒）；allowInformal 只把 issue 的 warning 降为 info，
+        # 语言校验状态与得分不随之改变（strict 与 allowed 同分）。
+        strict = self.v2_report(high, lexicon, rules={"allowInformal": False})
+        allowed = self.v2_report(high, lexicon, rules={"allowInformal": True})
+        for report, allow in ((strict, False), (allowed, True)):
+            with self.subTest(high=True, allow=allow):
                 euro = report["europeanized"]
-                # 仍检出并保留 occurrences，只是不计分。
-                self.assertEqual((euro["total"], euro["status"], euro["penalized"]), (expected_total, "pass", False))
-                self.assertEqual(report["score"], 100)
-                self.assertEqual(report["verdict"], "excellent")
-                stats = report["stats"]
-                self.assertEqual((stats["pass"], stats["warn"], stats["fail"]), (3, 0, 0))
+                self.assertEqual((euro["total"], euro["highTotal"], euro["lowTotal"]), (2, 1, 1))
+                self.assertEqual((euro["status"], euro["penalized"]), ("warn", True))
+                self.assertEqual(report["score"], 95)
+                self.assertEqual((report["stats"]["pass"], report["stats"]["warn"], report["stats"]["fail"]), (2, 1, 0))
                 checks = report["languageChecks"]
                 self.assertEqual(
                     [(c["key"], c["status"]) for c in checks],
-                    base_checks + [("europeanized", "pass"), ("polarity", "pass"), ("sentence_diversity", "pass")],
+                    base_checks + [("europeanized", "warn"), ("polarity", "pass"), ("sentence_diversity", "pass")],
                 )
-                self.assertIn("已允许非正式表达", euro["detail"])
-                self.assertIn("不计分", euro["detail"])
                 issues = report["issues"]
-                self.assertEqual([(i["code"], i["severity"]) for i in issues], [("europeanized_dang_shi", "info")])
-                self.assertEqual(issues[0]["excerpt"], "当他走进房间时")
-                self.assertEqual((issues[0]["paragraphIndex"], issues[0]["start"], issues[0]["end"]), (0, 5, 12))
-                self.assertEqual(len(next(p for p in euro["patterns"] if p["key"] == "dang_shi")["occurrences"]), expected_total)
+                self.assertEqual(
+                    [(i["code"], i["severity"]) for i in issues],
+                    [("europeanized_de_chain", "info" if allow else "warning"), ("europeanized_dang_shi", "info")],
+                )
+                if allow:
+                    self.assertIn("已允许非正式表达", issues[0]["detail"])
+                    self.assertIn("已允许非正式表达", euro["detail"])
+                    self.assertIn("不改变校验结论", issues[0]["detail"])
+                else:
+                    self.assertIn("≥5 处判未通过（fail）", issues[0]["detail"])
+        self.assertEqual(strict["score"], allowed["score"])
+        self.assertEqual(strict["europeanized"]["status"], allowed["europeanized"]["status"])
+
+        # 4.1.0 保持原判定线：高置信度合计 1–4 处 → warn；≥5 处 → fail（未通过、语言维度 0 分）。
+        # 低置信度「当……时」不参与 fail 判定：上方的 five（5 处低置信度）仍 pass / 100 分。
+        five_high = (
+            "林夏说：“她开心的笑了起来。他跑的上气不接下气。我们进行了分析。这是最优秀的员工之一。"
+            "那个站在码头尽头一直望着远方的年轻人终于抬起了头。”"
+        )
+        for allow in (False, True):
+            with self.subTest(highTotal=5, allow=allow):
+                report = self.v2_report(five_high, lexicon, rules={"allowInformal": allow})
+                euro = report["europeanized"]
+                self.assertEqual((euro["total"], euro["highTotal"], euro["lowTotal"]), (5, 5, 0))
+                self.assertEqual((euro["status"], euro["penalized"]), ("fail", True))
+                self.assertEqual(report["score"], 78)
+                self.assertEqual(
+                    (report["stats"]["pass"], report["stats"]["warn"], report["stats"]["fail"]), (1, 0, 2)
+                )
+                checks = report["languageChecks"]
+                self.assertEqual(
+                    [(c["key"], c["status"]) for c in checks],
+                    [
+                        ("sentiment_share", "fail"),
+                        ("word_repeat_share", "pass"),
+                        ("word_repeat_count", "pass"),
+                        ("europeanized", "fail"),
+                        ("polarity", "pass"),
+                        ("sentence_diversity", "pass"),
+                    ],
+                )
+                self.assertIn("高置信度命中 5 处及以上，本次校验记未通过", euro["detail"])
+                issues = report["issues"]
+                self.assertEqual(
+                    [(i["code"], i["severity"]) for i in issues],
+                    [
+                        ("sentiment_share", "error"),
+                        ("europeanized_long_attributive", "info" if allow else "warning"),
+                        ("europeanized_de_chain", "info" if allow else "warning"),
+                        ("europeanized_empty_verb", "info" if allow else "warning"),
+                        ("europeanized_zhi_yi", "info" if allow else "warning"),
+                    ],
+                )
+                for issue in issues[1:]:
+                    if allow:
+                        self.assertIn("高置信度问题降为提示展示", issue["detail"])
+                        self.assertIn("不改变校验结论", issue["detail"])
+                    else:
+                        self.assertIn("高置信度命中合计 1–4 处计提醒（warn）、≥5 处判未通过（fail）", issue["detail"])
+                if allow:
+                    self.assertIn("已允许非正式表达", euro["detail"])
+                    self.assertIn("不改变校验结论", euro["detail"])
+
+        # 高置信度 5 处 + 低置信度 1 处：total 6、highTotal 5、lowTotal 1 → 仍判 fail；
+        # 低置信度只作提示、不参与 fail 判定，也不把 fail 冲掉。
+        mixed = high + "她开心的笑了起来。他跑的上气不接下气。我们进行了分析。这是最优秀的员工之一。"
+        report = self.v2_report(mixed, lexicon)
+        euro = report["europeanized"]
+        self.assertEqual((euro["total"], euro["highTotal"], euro["lowTotal"]), (6, 5, 1))
+        self.assertEqual((euro["status"], euro["penalized"]), ("fail", True))
+        self.assertEqual(next(c for c in report["languageChecks"] if c["key"] == "europeanized")["status"], "fail")
+        self.assertIn("高置信度命中 5 处及以上，本次校验记未通过", euro["detail"])
+        self.assertIn("其中低置信度提示 1 处，仅提示、不计分", euro["detail"])
 
     # -- 非正式表达 ------------------------------------------------------------
     def test_v2_10_informal_and_rules_allow_informal(self):
@@ -2188,21 +2313,18 @@ class EngineV2TestCase(unittest.TestCase):
         )
         self.assertIn("- 评分权重：要素配比 35% / 角色 15% / 规则 40% / 语言校验 10%", prompt)
         self.assertIn(
-            "- 词性占比实际：正面 11%（目标 25%，命中 10 次，未通过）、中性 81%（目标 55%，命中 78 次，未通过）、"
-            "负面 8%（目标 20%，命中 8 次，提醒）",
+            "- 词性占比实际：正面 12%（目标 25%，命中 10 次，未通过）、中性 79%（目标 55%，命中 68 次，未通过）、"
+            "负面 9%（目标 20%，命中 8 次，提醒）",
             prompt,
         )
-        self.assertIn("  - 复用超限词及近义建议：", prompt)
-        self.assertIn(
-            "    - 单类词频占比：「场景·这么」38%（3/8，上限 25%）→ 近义建议：怎么、什么、我们、这样、一切",
-            prompt,
-        )
+        # 4.1.0（ENG-03）清退场景库代词后，demo 的「这么 / 怎么 / 这样 / 什么 / 我们」命中归零：
+        # 单类词频占比与单词重复次数均未超限，prompt 如实写「复用超限词：无」。
+        self.assertIn("  - 复用超限词：无。", prompt)
+        self.assertNotIn("场景·这么", prompt)
         self.assertIn("- 欧化检出摘要：未检出五类欧化句式（启发式规则，仍需人工复核）。", prompt)
         self.assertIn("- 非正式表达状态：未允许（strict）。", prompt)
         self.assertIn("- 非正式表达建议：", prompt)
-        # prompt 必须引用实际复用状态：默认 demo 的单类词频占比超限，必须列出。
-        self.assertIn("复用超限词及近义建议：", prompt)
-        # v3 新增：5 级极性、逐角色/场景倾向、句式多样性、言语行为、7 库 8 词性口径、语境敏感复核。
+        # v3 新增：5 级极性、逐角色/场景倾向、句式多样性、言语行为、7 库 7 词性口径、语境敏感复核。
         for needle in (
             "逐词极性（5 级）：强正面 / 弱正面 / 中性 / 弱负面 / 强负面",
             "只统计动作 / 神态表情 / 外貌描写 / 场景 4 个带极性库",
@@ -2211,9 +2333,9 @@ class EngineV2TestCase(unittest.TestCase):
             "句式多样性：",
             "言语行为与句式（逐句）：",
             "言语行为 肯定（default）",
-            "词库命中（7 库 / 8 词性：动词、形容词、副词、名词、量词、代词、介词/方位词、拟声词）",
-            "情感 19、动作 28、神态表情 28、心理状态 1、外貌描写 2、场景 38、比喻/意象 0",
-            "极性分布（5 级，仅带极性 4 库，共 96 处）：强正面 1、弱正面 9、中性 78、弱负面 8、强负面 0",
+            "词库命中（7 库 / 7 词性：形容词、动词、名词、副词、量词、介词·方位词、拟声词）",
+            "情感 19、动作 28、神态表情 28、心理状态 1、外貌描写 2、场景 28、比喻/意象 0",
+            "极性分布（5 级，仅带极性 4 库，共 86 处）：强正面 1、弱正面 9、中性 68、弱负面 8、强负面 0",
         ):
             self.assertIn(needle, prompt)
         # 旧的语言校验 3 权重已不再作为「语言校验 25%」出现。
@@ -2222,9 +2344,11 @@ class EngineV2TestCase(unittest.TestCase):
         markdown = report["markdown"]
         self.assertIn("## 五、词性占比", markdown)
         self.assertIn("| 情感倾向 | 启用 | 目标 | 实测 | 偏差 | 命中次数 | 判定 | 说明 |", markdown)
-        self.assertIn("| 正面 | 是 | 25% | 11% | -14pp | 10 | 未通过 | 命中 10 次 · 占已启用命中 11% |", markdown)
-        self.assertIn("| 中性 | 是 | 55% | 81% | +26pp | 78 | 未通过 | 命中 78 次 · 占已启用命中 81% |", markdown)
-        self.assertIn("| 负面 | 是 | 20% | 8% | -12pp | 8 | 提醒 | 命中 8 次 · 占已启用命中 8% |", markdown)
+        self.assertIn("| 正面 | 是 | 25% | 12% | -13pp | 10 | 未通过 | 命中 10 次 · 占已启用命中 12% |", markdown)
+        self.assertIn("| 中性 | 是 | 55% | 79% | +24pp | 68 | 未通过 | 命中 68 次 · 占已启用命中 79% |", markdown)
+        self.assertIn("| 负面 | 是 | 20% | 9% | -11pp | 8 | 提醒 | 命中 8 次 · 占已启用命中 9% |", markdown)
+        self.assertIn("单类词频占比上限 25%：最高为「神态表情·声音」18%（7/39，名词），未超限。", markdown)
+        self.assertIn("单词重复次数上限 10 次：最高为「神态表情·声音」7 次，未超限。", markdown)
         self.assertIn("## 六、用词复用", markdown)
         self.assertIn("### 单类词频占比", markdown)
         self.assertIn("### 单词重复次数", markdown)
@@ -2241,25 +2365,36 @@ class EngineV2TestCase(unittest.TestCase):
         self.assertIn("词性占比只统计带极性的 4 类", markdown)
         self.assertIn("用词复用只统计长度 ≥2 的词条命中", markdown)
         self.assertIn("欧化句式校验为启发式规则提醒，需人工复核", markdown)
-        self.assertIn("开启「允许非正式表达」后欧化句式仅提示、不计分", markdown)
+        self.assertIn("高置信度命中 1–4 处记提醒（warn）、≥5 处记未通过（fail）", markdown)
+        self.assertIn("「当……时」只作低置信度提示（info）、不计入 fail 判定", markdown)
+        self.assertIn("开启「允许非正式表达」只把高置信度提示降为 info，不改变语言校验结论与得分", markdown)
         # 导出口径与报告页字段一致：每一行语言校验都能在 markdown 的表里找到对应用词。
         self.assertEqual(len(report["languageChecks"]), 6)
         headings = [line for line in markdown.splitlines() if line.startswith("## ")]
         self.assertEqual(len(headings), 16)  # 十六个一级章节，无重复/缺失
 
-        # 欧化命中的 prompt / markdown（含例句与定位）；开启 allowInformal 时降级但仍在导出中标注。
+        # 欧化低置信度命中的 prompt / markdown（含例句与定位）：4.1.0 起「当……时」只作提示、不计分；
+        # 开启 allowInformal 时展示宽松口径说明，但校验结论与得分不变。
         one = "林夏说：“当他走进房间时，房间里一片寂静。”"
         strict = self.v2_report(one, V2_NEUTRAL_ROOM_LEXICON)
         allowed = self.v2_report(one, V2_NEUTRAL_ROOM_LEXICON, rules={"allowInformal": True})
-        self.assertIn("- 欧化检出摘要：检出 1 处：当……时 1。", strict["aiPrompt"])
+        self.assertIn(
+            "- 欧化检出摘要：检出 1 处：当……时 1；其中低置信度提示 1 处，仅提示、不计分，本次校验按通过处理。",
+            strict["aiPrompt"],
+        )
         self.assertIn("第 1 段第 6–12 字：「当他走进房间时」", strict["aiPrompt"])
         self.assertIn("### 当……时（1 处）", strict["markdown"])
         self.assertIn("- 第 1 段，第 6–12 字：「当他走进房间时」", strict["markdown"])
+        self.assertIn("低置信度提示", strict["markdown"])
         self.assertIn("- 状态：未允许（strict）", strict["markdown"])
-        self.assertIn("欧化检出摘要：检出 1 处：当……时 1（已允许非正式表达：仅提示不计分）。", allowed["aiPrompt"])
+        self.assertIn(
+            "欧化检出摘要：检出 1 处：当……时 1；其中低置信度提示 1 处，仅提示、不计分，本次校验按通过处理。"
+            "当前已允许非正式表达：风格提示仅作展示，不改变校验结论。",
+            allowed["aiPrompt"],
+        )
         self.assertIn("已允许（allowed）", allowed["aiPrompt"])
         self.assertIn("- 状态：已允许（allowed）", allowed["markdown"])
-        self.assertIn("检出 1 处：当……时 1（已允许非正式表达：仅提示不计分）。", allowed["markdown"])
+        self.assertIn("当前已允许非正式表达：风格提示仅作展示，不改变校验结论。", allowed["markdown"])
         self.assertIn("### 当……时（1 处）", allowed["markdown"])
 
         # 复用超限：prompt 列出超限词及近义建议；markdown 表格与 issue 一致。
@@ -2293,13 +2428,13 @@ class EngineV2TestCase(unittest.TestCase):
             legacy.pop(key, None)
         legacy["rules"].pop("allowInformal", None)
         report = engine.analyze(legacy, self.lexicon, report_id="rep_v2_legacy", created_at="2026-01-02T03:04:05")
-        self.assertEqual((report["score"], report["verdict"]), (76, "good"))
+        self.assertEqual((report["score"], report["verdict"]), (77, "good"))
         stats = report["stats"]
-        self.assertEqual((stats["pass"], stats["warn"], stats["fail"]), (9, 4, 3))
-        self.assertEqual(stats["totalHits"], 116)
-        self.assertEqual(stats["polarityHits"], 96)
+        self.assertEqual((stats["pass"], stats["warn"], stats["fail"]), (10, 3, 3))
+        self.assertEqual(stats["totalHits"], 106)
+        self.assertEqual(stats["polarityHits"], 86)
         sent = report["sentimentCheck"]
-        self.assertEqual([(r["target"], r["actual"]) for r in sent["rows"]], [(25, 11), (55, 81), (20, 8)])
+        self.assertEqual([(r["target"], r["actual"]) for r in sent["rows"]], [(25, 12), (55, 79), (20, 9)])
         rep = report["repetition"]
         self.assertEqual((rep["share"]["enabled"], rep["share"]["limit"], rep["count"]["enabled"], rep["count"]["limit"]), (True, 25, True, 10))
         self.assertEqual((report["europeanized"]["total"], report["europeanized"]["status"]), (0, "pass"))
@@ -2315,8 +2450,6 @@ class EngineV2TestCase(unittest.TestCase):
                 "polarity_scene",
                 "polarity_scene",
                 "sentiment_share",
-                "word_repeat_share",
-                "sentence_diversity",
                 "sentence_diversity",
                 "sentence_diversity",
                 "name_tag",
@@ -2324,7 +2457,7 @@ class EngineV2TestCase(unittest.TestCase):
                 "attach_adjective",
             ],
         )
-        self.assertEqual(report["meta"]["version"], "4.0.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
         self.assertEqual(
             (report["polarityCheck"]["enabled"], report["polarityCheck"]["status"]),
             (True, "fail"),
@@ -3110,7 +3243,7 @@ class EngineV3TestCase(unittest.TestCase):
         self.assertEqual(div5["violations"][0]["windowSize"], 5)
         self.assertEqual(
             div5["detail"],
-            "共 5 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 1 条违规（详见 issues，最多列 3 条）；"
+            "共 5 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 1 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
             "句首锚点：1/6 段以人物名或人称代词开头；5 段窗口内人物/代词开头均不超过 2 次。",
         )
         self.assertEqual([check["key"] for check in five["languageChecks"] if check["enabled"]], ["sentiment_share", "europeanized", "polarity", "sentence_diversity"])
@@ -3127,20 +3260,24 @@ class EngineV3TestCase(unittest.TestCase):
         )
         self.assertEqual(
             div8["detail"],
-            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 条违规（详见 issues，最多列 3 条）；"
+            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
             "句首锚点：1/9 段以人物名或人称代词开头；5 段窗口内人物/代词开头均不超过 2 次。",
         )
         self.assertEqual((div8["totalParagraphs"], div8["personOpeningCount"]), (9, 1))
         self.assertEqual(len(div8["patternViolations"]), 4)
         self.assertEqual(div8["openingViolations"], [])
         sentence_issues = _v3_issue_rows(eight, "sentence_diversity")
-        self.assertEqual(len(sentence_issues), 3)
+        # 4.2.0（ENG-10）：4 个滑窗违规合并为 1 条 issue（不再按窗口逐条出 3 条）。
+        self.assertEqual(len(sentence_issues), 1)
         self.assertTrue(all(issue["severity"] == "warning" for issue in sentence_issues))
-        self.assertEqual([issue["paragraphIndex"] for issue in sentence_issues], [1, 2, 3])
+        self.assertEqual([issue["paragraphIndex"] for issue in sentence_issues], [1])
         self.assertEqual(_v3_language(eight, "sentence_diversity")["status"], "fail")
         self.assertEqual(_v3_language(eight, "sentence_diversity")["enabled"], True)
         self.assertTrue(sentence_issues[0]["title"].startswith("句式多样性不足：「名前 · 仅标名式」在 5 句内重复 5 次"))
-        self.assertIn("涉及第 1、2、3、4、5 句对白", sentence_issues[0]["detail"])
+        self.assertEqual((sentence_issues[0]["windowCount"], sentence_issues[0]["lineCount"]), (4, 8))
+        self.assertIn("（命中 4 个窗口 / 涉及 8 句）", sentence_issues[0]["title"])
+        self.assertIn("共命中 4 个违规窗口，涉及第 1–8 句对白，单窗最多重复 5 次", sentence_issues[0]["detail"])
+        self.assertEqual(len(div8["patternGroups"]), 1)
 
         # 短文本 + 自定义窗口：2 句 < 窗口 3，按实际 2 句为唯一窗口，上限 1 → 1 条违规。
         short = run(2, {"enabled": True, "windowSize": 3, "maxRepeat": 1})
@@ -3304,18 +3441,24 @@ class EngineV3TestCase(unittest.TestCase):
         self.assertEqual(
             div["detail"],
             "共 3 句对白、3 种句式；对白不足 5 句，按实际 3 句为一个窗口检查，未发现同一句式超过 2 次；"
-            "句首锚点：4/9 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 2 条违规。",
+            "句首锚点：4/9 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 2 个违规窗口，合并为 1 条问题。",
         )
         sentence_issues = _v3_issue_rows(report, "sentence_diversity")
-        self.assertEqual(len(sentence_issues), 2)
-        self.assertEqual([issue["paragraphIndex"] for issue in sentence_issues], [0, 1])
+        # 4.2.0（ENG-10）：2 个 opening 滑窗违规合并为 1 条 issue。
+        self.assertEqual(len(sentence_issues), 1)
+        self.assertEqual([issue["paragraphIndex"] for issue in sentence_issues], [0])
         self.assertTrue(all(issue["severity"] == "warning" for issue in sentence_issues))
         self.assertTrue(all("startIndex" not in issue and "endIndex" not in issue for issue in sentence_issues))
         self.assertTrue(
-            all(issue["title"] == "句式多样性不足：「人物/代词开头式」在 5 段内出现 3 次" for issue in sentence_issues)
+            all(
+                issue["title"] == "句式多样性不足：「人物/代词开头式」在 5 段内出现 3 次（命中 2 个窗口 / 涉及 6 段）"
+                for issue in sentence_issues
+            )
         )
         self.assertIn("第 1–5 段（5 段窗口）中人物名/人称代词开头出现 3 次，超过上限 2 次", sentence_issues[0]["detail"])
-        self.assertIn("涉及第 1、2、3、4、5 段；人物/代词开头合计 3 段", sentence_issues[0]["detail"])
+        self.assertEqual((sentence_issues[0]["windowCount"], sentence_issues[0]["lineCount"]), (2, 6))
+        self.assertIn("共命中 2 个违规窗口，涉及第 1–6 段，单窗最多出现 3 次", sentence_issues[0]["detail"])
+        self.assertIn("逐窗：第 1–5 段（3 次）、第 2–6 段（3 次）。", sentence_issues[0]["detail"])
         self.assertIn("打破人物/代词开头", sentence_issues[0]["suggestion"])
         self.assertEqual(sentence_issues[0]["excerpt"], report["paragraphs"][0]["text"])
         self.assertEqual(_v3_language(report, "polarity")["status"], "fail")
@@ -3713,11 +3856,12 @@ class EngineV3TestCase(unittest.TestCase):
         warn_issues = [issue for issue in warn_report["issues"] if issue["code"].startswith("polarity_")]
         self.assertEqual([(issue["code"], issue["severity"]) for issue in warn_issues], [("polarity_character", "warning"), ("polarity_scene", "warning")])
 
-        # 句式多样性：检查 status=fail（风格提醒），但 issue 固定 warning，最多 3 条；关开关后消失。
+        # 句式多样性：检查 status=fail（风格提醒），但 issue 固定 warning；4.2.0（ENG-10）起同组合并为 1 条；关开关后消失。
         eight = reports["diversity-8"]
         self.assertEqual(eight["sentenceDiversity"]["status"], "fail")
         diversity_issues = _v3_issue_rows(eight, "sentence_diversity")
-        self.assertEqual(len(diversity_issues), 3)
+        self.assertEqual(len(diversity_issues), 1)
+        self.assertEqual((diversity_issues[0]["windowCount"], diversity_issues[0]["lineCount"]), (4, 8))
         self.assertTrue(all(issue["severity"] == "warning" for issue in diversity_issues))
         self.assertEqual(len(eight["sentenceDiversity"]["violations"]), 4)
         self.assertEqual(_expected_stats(eight), {"pass": 5, "warn": 0, "fail": 1})
@@ -3744,12 +3888,12 @@ class EngineV3TestCase(unittest.TestCase):
             report_id="rep_v3_md",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.0.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
         self.assertEqual(report["meta"]["engine"], "zhangfa-engine")
         method_note = report["meta"]["methodNote"]
         for needle in (
             "7 类",
-            "8 词性",
+            "7 词性",
             "5 级极性",
             "角色与场景倾向",
             "句式多样性",
@@ -3800,8 +3944,8 @@ class EngineV3TestCase(unittest.TestCase):
             "### 句首锚点违规窗口（opening）",
             "### 言语行为与句式（逐句）",
             "| 角色 | 启用 | 带极性命中 |",
-            "| 林夏 | 是 | 39 |",
-            "| 场景 1 | 第 1、2、3 段 | 是 | 14 |",
+            "| 林夏 | 是 | 34 |",
+            "| 场景 1 | 第 1、2、3 段 | 是 | 13 |",
             "角色 2 位（启用 2：通过 0 / 提醒 0 / 未通过 2；未启用 0）；场景片段 2 个：通过 0 / 提醒 0 / 未通过 2；未归属带极性词 1 处（不计入任何角色）。整体判定：未通过。",
             "- 启用概览：角色倾向启用 2 / 2 位（未启用 0 位，仅统计不判定）；场景倾向启用。",
             "| 人物名开头 | 12 | 4、5、6、7、8、9、10、11、12、13、14、16 |",
@@ -3822,17 +3966,17 @@ class EngineV3TestCase(unittest.TestCase):
         prompt = report["aiPrompt"]
         for needle in (
             "5 级极性（强正面 / 弱正面 / 中性 / 弱负面 / 强负面）",
-            "7 库 / 8 词性：动词、形容词、副词、名词、量词、代词、介词/方位词、拟声词",
-            "情感 19、动作 28、神态表情 28、心理状态 1、外貌描写 2、场景 38、比喻/意象 0",
-            "极性分布（5 级，仅带极性 4 库，共 96 处）：强正面 1、弱正面 9、中性 78、弱负面 8、强负面 0",
+            "7 库 / 7 词性：形容词、动词、名词、副词、量词、介词·方位词、拟声词",
+            "情感 19、动作 28、神态表情 28、心理状态 1、外貌描写 2、场景 28、比喻/意象 0",
+            "极性分布（5 级，仅带极性 4 库，共 86 处）：强正面 1、弱正面 9、中性 68、弱负面 8、强负面 0",
             "角色与场景倾向（5 级极性 → 三桶；仅 4 个带极性库；请逐角色 / 逐场景核对并给出调整建议）",
             "角色「林夏」倾向目标（正/中/负）= 35/20/45%",
             "角色「周予」倾向目标（正/中/负）= 35/20/45%",
             "- 启用概览：角色倾向启用 2 / 2 位；场景倾向启用（角色组总闸开，逐角色 polarityEnabled 与 character.polarityTargets 生效）。",
             "场景 1（第 1、2、3 段）倾向目标（正/中/负）= 20/20/60%",
-            "角色「林夏」：带极性命中 39 处；正面 8%（目标 35%，偏差 -27pp，未通过，命中 3）",
+            "角色「林夏」：带极性命中 34 处；正面 9%（目标 35%，偏差 -26pp，未通过，命中 3）",
             "整体倾向：中性角色；判定 未通过",
-            "场景 1（第 1、2、3 段）：带极性命中 14 处",
+            "场景 1（第 1、2、3 段）：带极性命中 13 处",
             "未归属带极性词：1 处（不计入任何角色 / 场景）",
             "语境敏感词（请结合语境复核实际正负）：",
             "「按在」（中性）：他轻轻把手按在对方肩头，低声道了句放心。；那人一把将他按在墙上，目光冷得像刀。",
@@ -3843,14 +3987,17 @@ class EngineV3TestCase(unittest.TestCase):
             "source=verb",
             "source=punctuation 或 default",
             "句式多样性：",
-            "状态：已启用；判定 未通过；共 13 句对白、2 种句式；5 句滑窗内同一句式超过 2 次，命中 9 条违规",
+            "状态：已启用；判定 未通过；共 13 句对白、2 种句式；5 句滑窗内同一句式超过 2 次，命中 9 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；句首锚点：12/16 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 11 个违规窗口，合并为 1 条问题。",
             "第 1–5 句（5 句窗口）中「名前 · 动作/神态+形容词式」出现 5 次，超过上限 2 次",
+            "共命中 9 个违规窗口，涉及第 1–12 句对白，单窗最多重复 5 次",
+            "共命中 11 个违规窗口，涉及第 2–16 段，单窗最多出现 5 次",
             "  - 句首锚点（共 16 段，人物/代词开头 12 段）：人物名开头 12 段（第 4、5、6、7、8、9、10、11、12、13、14、16 段）、人称代词开头 0 段、引号开头 1 段（第 15 段）、其他开头 3 段（第 1、2、3 段）",
             "    - [句首锚点] 第 2–6 段（5 段窗口）中人物名/人称代词开头出现 3 次，超过上限 2 次。",
             "句首「其他开头（身）」",
             "句首「人物名开头（林夏）」",
             "句首「引号开头（“）」",
-            "句式多样性不足：「人物/代词开头式」在 5 段内出现 3 次",
+            "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次（命中 11 个窗口 / 涉及 15 段）",
+            "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 9 个窗口 / 涉及 12 句）",
             "打破人物/代词开头",
             "言语行为与句式（逐句）：",
             "分布：疑问 4 句、肯定 3 句、否定 6 句、感叹 0 句；来源：归属动词 1、标点/疑问词 9、默认 3",
@@ -3885,25 +4032,25 @@ class EngineV3TestCase(unittest.TestCase):
             report_id="rep_v3_demo",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.0.0")
-        self.assertEqual((report["score"], report["verdict"], report["verdictLabel"]), (76, "good", "良好"))
+        self.assertEqual(report["meta"]["version"], "4.2.0")
+        self.assertEqual((report["score"], report["verdict"], report["verdictLabel"]), (77, "good", "良好"))
         self.assertTrue(75 <= report["score"] < 88)
-        self.assertEqual(report["stats"]["pass"], 9)
-        self.assertEqual(report["stats"]["warn"], 4)
+        self.assertEqual(report["stats"]["pass"], 10)
+        self.assertEqual(report["stats"]["warn"], 3)
         self.assertEqual(report["stats"]["fail"], 3)
-        self.assertEqual(_expected_stats(report), {"pass": 9, "warn": 4, "fail": 3})
-        self.assertEqual(report["stats"]["sentiment"], {"positive": 10, "neutral": 78, "negative": 8})
+        self.assertEqual(_expected_stats(report), {"pass": 10, "warn": 3, "fail": 3})
+        self.assertEqual(report["stats"]["sentiment"], {"positive": 10, "neutral": 68, "negative": 8})
         self.assertEqual(
             report["stats"]["polarity"],
-            {"strong_positive": 1, "weak_positive": 9, "neutral": 78, "weak_negative": 8, "strong_negative": 0},
+            {"strong_positive": 1, "weak_positive": 9, "neutral": 68, "weak_negative": 8, "strong_negative": 0},
         )
-        self.assertEqual(report["stats"]["polarityHits"], 96)
-        self.assertEqual(report["stats"]["totalHits"], 116)
+        self.assertEqual(report["stats"]["polarityHits"], 86)
+        self.assertEqual(report["stats"]["totalHits"], 106)
         self.assertEqual(
             report["stats"]["categoryHits"],
-            {"emotion": 19, "action": 28, "expression": 28, "psyche": 1, "appearance": 2, "scene": 38, "imagery": 0},
+            {"emotion": 19, "action": 28, "expression": 28, "psyche": 1, "appearance": 2, "scene": 28, "imagery": 0},
         )
-        self.assertEqual(_expected_score(report), 76)
+        self.assertEqual(_expected_score(report), 77)
         self.assertEqual(report["score"], _expected_score(report))
         self.assertEqual(report["verdict"], _verdict_for(report["score"]))
 
@@ -3917,8 +4064,8 @@ class EngineV3TestCase(unittest.TestCase):
         self.assertEqual(
             [(p["name"], p["totalHits"], p["actual"], p["status"], p["tendencyLabel"]) for p in pc["characters"]],
             [
-                ("林夏", 39, {"positive": 8, "neutral": 74, "negative": 18}, "fail", "中性角色"),
-                ("周予", 34, {"positive": 18, "neutral": 79, "negative": 3}, "fail", "中性角色"),
+                ("林夏", 34, {"positive": 9, "neutral": 71, "negative": 20}, "fail", "中性角色"),
+                ("周予", 30, {"positive": 20, "neutral": 77, "negative": 3}, "fail", "中性角色"),
             ],
         )
         for profile in pc["characters"]:
@@ -3930,13 +4077,13 @@ class EngineV3TestCase(unittest.TestCase):
         self.assertEqual(
             [(p["name"], p["totalHits"], p["paragraphIndexes"], p["actual"], p["status"], p["tendencyLabel"]) for p in pc["scenes"]],
             [
-                ("场景 1", 14, [0, 1, 2], {"positive": 0, "neutral": 100, "negative": 0}, "fail", "中性场景"),
+                ("场景 1", 13, [0, 1, 2], {"positive": 0, "neutral": 100, "negative": 0}, "fail", "中性场景"),
                 ("场景 2", 8, [15], {"positive": 13, "neutral": 87, "negative": 0}, "fail", "中性场景"),
             ],
         )
         self.assertEqual(
             sum(p["totalHits"] for p in pc["characters"]) + sum(p["totalHits"] for p in pc["scenes"]) + pc["unattributed"],
-            96,
+            86,
         )
         self.assertTrue(all(p["enabled"] and p["topWords"] for p in pc["characters"] + pc["scenes"]))
 
@@ -3967,8 +4114,8 @@ class EngineV3TestCase(unittest.TestCase):
         )
         self.assertEqual(
             diversity["detail"],
-            "共 13 句对白、2 种句式；5 句滑窗内同一句式超过 2 次，命中 9 条违规（详见 issues，最多列 3 条）；"
-            "句首锚点：12/16 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 11 条违规。",
+            "共 13 句对白、2 种句式；5 句滑窗内同一句式超过 2 次，命中 9 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
+            "句首锚点：12/16 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 11 个违规窗口，合并为 1 条问题。",
         )
         self.assertEqual(
             [v["startIndex"] for v in diversity["openingViolations"]],
@@ -3980,10 +4127,10 @@ class EngineV3TestCase(unittest.TestCase):
              (5, 2, "person"), (5, 2, "person"), (5, 2, "person"), (5, 2, "person"), (4, 2, "person"),
              (4, 2, "person")],
         )
-        self.assertEqual(len(_v3_issue_rows(report, "sentence_diversity")), 3)
+        self.assertEqual(len(_v3_issue_rows(report, "sentence_diversity")), 2)
         self.assertEqual(
             [(issue["paragraphIndex"], "startIndex" in issue) for issue in _v3_issue_rows(report, "sentence_diversity")],
-            [(2, False), (3, False), (1, False)],
+            [(2, False), (1, False)],
         )
         demo_lines = report["dialogueLines"]
         self.assertEqual(
@@ -4006,8 +4153,7 @@ class EngineV3TestCase(unittest.TestCase):
                 "sentiment_share": 3,
                 "polarity_character": 2,
                 "polarity_scene": 2,
-                "word_repeat_share": 1,
-                "sentence_diversity": 3,
+                "sentence_diversity": 2,
                 "name_tag": 1,
                 "attach_action": 1,
                 "attach_adjective": 1,
@@ -4017,7 +4163,7 @@ class EngineV3TestCase(unittest.TestCase):
         self.assertTrue(all(issue["severity"] == "warning" for issue in report["issues"] if issue["code"] == "sentence_diversity"))
         self.assertEqual(len(report["tags"]), 7)
         self.assertEqual([tag["category"] for tag in report["tags"]], list(CATEGORIES))
-        self.assertEqual(sum(tag["hits"] for tag in report["tags"]), 116)
+        self.assertEqual(sum(tag["hits"] for tag in report["tags"]), 106)
         self.assertIn("未归属带极性词", report["markdown"])
 
 
@@ -4128,7 +4274,7 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(
             out["detail"],
             "未检测到对白，无句式可分析；句首锚点：3/5 段以人物名或人称代词开头；"
-            "5 段窗口内人物/代词开头超过 2 次，命中 1 条违规。",
+            "5 段窗口内人物/代词开头超过 2 次，命中 1 个违规窗口，合并为 1 条问题。",
         )
 
         # 总段数 4 < windowSize 5：以实际 4 段为唯一窗口
@@ -4150,7 +4296,7 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(
             four["detail"],
             "未检测到对白，无句式可分析；句首锚点：3/4 段以人物名或人称代词开头；"
-            "段落不足 5 段，按实际 4 段为一个窗口检查，人物/代词开头超过 2 次，命中 1 条违规。",
+            "段落不足 5 段，按实际 4 段为一个窗口检查，人物/代词开头超过 2 次，命中 1 个违规窗口，合并为 1 条问题。",
         )
 
         # 8 段滑窗：只有 [0..4] 与 [1..5] 的 人物/代词 开头数超过 2
@@ -4191,7 +4337,7 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(
             spread["detail"],
             "未检测到对白，无句式可分析；句首锚点：4/8 段以人物名或人称代词开头；"
-            "5 段窗口内人物/代词开头超过 2 次，命中 2 条违规。",
+            "5 段窗口内人物/代词开头超过 2 次，命中 2 个违规窗口，合并为 1 条问题。",
         )
 
         # 引号 / 其他 开头不计入人物/代词开头式
@@ -4239,7 +4385,7 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(
             clamped["detail"],
             "未检测到对白，无句式可分析；句首锚点：3/3 段以人物名或人称代词开头；"
-            "3 段窗口内人物/代词开头超过 2 次，命中 1 条违规。",
+            "3 段窗口内人物/代词开头超过 2 次，命中 1 个违规窗口，合并为 1 条问题。",
         )
         # 8 段分散锚点在 window=3/limit=2 下不违规（每 3 段窗口最多 2 段人物/代词开头）
         looser = engine._build_sentence_diversity([], raw, paragraphs=eight, names=names)
@@ -4699,28 +4845,30 @@ class EngineV4TestCase(unittest.TestCase):
         )
         self.assertEqual(
             sd["detail"],
-            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 条违规（详见 issues，最多列 3 条）；"
-            "句首锚点：8/8 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 4 条违规。",
+            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
+            "句首锚点：8/8 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 4 个违规窗口，合并为 1 条问题。",
         )
 
         sd_issues = _v3_issue_rows(report, "sentence_diversity")
-        self.assertEqual(len(sd_issues), 3)
+        # 4.2.0（ENG-10）：pattern 4 窗合并为 1 条 + opening 4 窗合并为 1 条。
+        self.assertEqual(len(sd_issues), 2)
         self.assertEqual(
             [i["title"] for i in sd_issues],
             [
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次",
+                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 4 个窗口 / 涉及 8 句）",
+                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次（命中 4 个窗口 / 涉及 8 段）",
             ],
         )
-        self.assertEqual([i["severity"] for i in sd_issues], ["warning"] * 3)
-        self.assertEqual([i["paragraphIndex"] for i in sd_issues], [0, 1, 0])
-        self.assertEqual([("start" in i, "end" in i) for i in sd_issues], [(True, True), (True, True), (False, False)])
-        opening_issue = sd_issues[2]
+        self.assertEqual([i["severity"] for i in sd_issues], ["warning"] * 2)
+        self.assertEqual([i["paragraphIndex"] for i in sd_issues], [0, 0])
+        self.assertEqual([("start" in i, "end" in i) for i in sd_issues], [(True, True), (False, False)])
+        self.assertEqual([(i["windowCount"], i["lineCount"]) for i in sd_issues], [(4, 8), (4, 8)])
+        opening_issue = sd_issues[1]
         self.assertEqual(
             opening_issue["detail"],
             "第 1–5 段（5 段窗口）中人物名/人称代词开头出现 5 次，超过上限 2 次。"
-            "（上限 2 次，涉及第 1、2、3、4、5 段；人物/代词开头合计 5 段）",
+            "5 段滑窗内人物名/人称代词开头超过上限 2 次：共命中 4 个违规窗口，涉及第 1–8 段，单窗最多出现 5 次。"
+            "逐窗：第 1–5 段（5 次）、第 2–6 段（5 次）、第 3–7 段（5 次）、第 4–8 段（5 次）。",
         )
         self.assertIn("打破人物/代词开头", opening_issue["suggestion"])
         self.assertIn("环境、动作、声音或引语起句", opening_issue["suggestion"])
@@ -4756,22 +4904,23 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(len(sd["violations"]), 12)
         self.assertEqual(
             sd["detail"],
-            "共 8 句对白、1 种句式；3 句滑窗内同一句式超过 2 次，命中 6 条违规（详见 issues，最多列 3 条）；"
-            "句首锚点：8/8 段以人物名或人称代词开头；3 段窗口内人物/代词开头超过 2 次，命中 6 条违规。",
+            "共 8 句对白、1 种句式；3 句滑窗内同一句式超过 2 次，命中 6 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
+            "句首锚点：8/8 段以人物名或人称代词开头；3 段窗口内人物/代词开头超过 2 次，命中 6 个违规窗口，合并为 1 条问题。",
         )
         sd_issues = _v3_issue_rows(report, "sentence_diversity")
         self.assertEqual(
             [i["title"] for i in sd_issues],
             [
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 3 句内重复 3 次",
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 3 句内重复 3 次",
-                "句式多样性不足：「人物/代词开头式」在 3 段内出现 3 次",
+                "句式多样性不足：「名前 · 动作/神态+形容词式」在 3 句内重复 3 次（命中 6 个窗口 / 涉及 8 句）",
+                "句式多样性不足：「人物/代词开头式」在 3 段内出现 3 次（命中 6 个窗口 / 涉及 8 段）",
             ],
         )
+        self.assertEqual(len(sd_issues), 2)
         self.assertEqual(
-            sd_issues[2]["detail"],
+            sd_issues[1]["detail"],
             "第 1–3 段（3 段窗口）中人物名/人称代词开头出现 3 次，超过上限 2 次。"
-            "（上限 2 次，涉及第 1、2、3 段；人物/代词开头合计 3 段）",
+            "3 段滑窗内人物名/人称代词开头超过上限 2 次：共命中 6 个违规窗口，涉及第 1–8 段，单窗最多出现 3 次。"
+            "逐窗：第 1–3 段（3 次）、第 2–4 段（3 次）、第 3–5 段（3 次）、第 4–6 段（3 次）、第 5–7 段（3 次）、第 6–8 段（3 次）。",
         )
         self.assertEqual(_expected_stats(report), {k: report["stats"][k] for k in ("pass", "warn", "fail")})
         self.assertEqual(_expected_score(report), report["score"])
@@ -4785,7 +4934,7 @@ class EngineV4TestCase(unittest.TestCase):
             report_id="rep_v4_demo",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.0.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
         md = report["markdown"]
         prompt = report["aiPrompt"]
         for needle in (
@@ -4793,8 +4942,8 @@ class EngineV4TestCase(unittest.TestCase):
             "### 角色倾向",
             "### 场景倾向",
             "- 启用概览：角色倾向启用 2 / 2 位（未启用 0 位，仅统计不判定）；场景倾向启用。",
-            "| 林夏 | 是 | 39 | 8% / 35% / -27pp（未通过）",
-            "| 周予 | 是 | 34 | 18% / 35% / -17pp（未通过）",
+            "| 林夏 | 是 | 34 | 9% / 35% / -26pp（未通过）",
+            "| 周予 | 是 | 30 | 20% / 35% / -15pp（未通过）",
             "目标按角色逐项设定（缺省沿用角色组目标）",
             "角色有效启用 = 角色组总闸 && 角色 polarityEnabled",
             "## 十、句式多样性",
@@ -4868,7 +5017,7 @@ class EngineV4TestCase(unittest.TestCase):
         report = engine.analyze(
             legacy, V3_LEXICON, report_id="rep_v4_legacy", created_at="2026-01-02T03:04:05"
         )
-        self.assertEqual(report["meta"]["version"], "4.0.0")
+        self.assertEqual(report["meta"]["version"], "4.2.0")
         pc = report["polarityCheck"]
         self.assertEqual(
             [(c["name"], c["enabled"], c["target"]) for c in pc["characters"]],
@@ -4925,14 +5074,16 @@ class EngineV4TestCase(unittest.TestCase):
         for issue in report["issues"]:
             self.assertTrue(0 <= issue["paragraphIndex"] < len(report["paragraphs"]), issue["code"])
         # 句首锚点问题定位到首段、不带 start/end；pattern 问题带句内偏移
-        opening_issue = sd_issues[2]
+        # 4.2.0（ENG-10）：同组合并后 sd_issues = [pattern（1 条）, opening（1 条）]。
+        self.assertEqual(len(sd_issues), 2)
+        opening_issue = sd_issues[1]
         self.assertEqual(opening_issue["paragraphIndex"], 0)
         self.assertNotIn("start", opening_issue)
         self.assertNotIn("end", opening_issue)
-        self.assertTrue(all("start" in i and "end" in i for i in sd_issues[:2]))
+        self.assertTrue(all("start" in i and "end" in i for i in sd_issues[:1]))
         self.assertEqual(
             [report["paragraphs"][i["paragraphIndex"]]["text"].startswith("林夏攥紧信纸") for i in sd_issues],
-            [True, True, True],
+            [True, True],
         )
 
         # 关闭句式多样性：violations 清空、status pass、issue 消失、语言校验不计分；统计保留
@@ -5031,38 +5182,39 @@ class EngineV4TestCase(unittest.TestCase):
         )
         self.assertEqual(
             sd["detail"],
-            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 条违规（详见 issues，最多列 3 条）；"
-            "句首锚点：8/8 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 4 条违规。",
+            "共 8 句对白、1 种句式；5 句滑窗内同一句式超过 2 次，命中 4 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
+            "句首锚点：8/8 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 4 个违规窗口，合并为 1 条问题。",
         )
         self.assertEqual(_v3_language(report, "sentence_diversity")["status"], "fail")
 
         sd_issues = _v3_issue_rows(report, "sentence_diversity")
-        self.assertEqual(len(sd_issues), 3)
+        # 4.2.0（ENG-10）：pattern 4 窗合并为 1 条 + opening 4 窗合并为 1 条。
+        self.assertEqual(len(sd_issues), 2)
         self.assertEqual(
             [i["title"] for i in sd_issues],
             [
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次",
-                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次",
+                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 4 个窗口 / 涉及 8 句）",
+                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次（命中 4 个窗口 / 涉及 8 段）",
             ],
         )
-        self.assertEqual([i["severity"] for i in sd_issues], ["warning"] * 3)
-        self.assertEqual([i["paragraphIndex"] for i in sd_issues], [0, 1, 0])
-        self.assertEqual([("start" in i, "end" in i) for i in sd_issues], [(True, True), (True, True), (False, False)])
-        self.assertEqual(sd_issues[2]["excerpt"], "阿岚凝望那团背影，声音沙哑：“我在。”")
-        self.assertTrue(sd_issues[2]["detail"].startswith("第 1–5 段（5 段窗口）中人物名/人称代词开头出现 5 次，超过上限 2 次。"))
+        self.assertEqual([i["severity"] for i in sd_issues], ["warning"] * 2)
+        self.assertEqual([i["paragraphIndex"] for i in sd_issues], [0, 0])
+        self.assertEqual([("start" in i, "end" in i) for i in sd_issues], [(True, True), (False, False)])
+        self.assertEqual([(i["windowCount"], i["lineCount"]) for i in sd_issues], [(4, 8), (4, 8)])
+        self.assertEqual(sd_issues[1]["excerpt"], "阿岚凝望那团背影，声音沙哑：“我在。”")
+        self.assertTrue(sd_issues[1]["detail"].startswith("第 1–5 段（5 段窗口）中人物名/人称代词开头出现 5 次，超过上限 2 次。"))
 
         # 逐角色极性：引号内外的带极性词归到说话人，无未归属。
         polarity = report["polarityCheck"]
         self.assertEqual(polarity["unattributed"], 0)
         self.assertEqual([p["name"] for p in polarity["characters"]], ["阿岚", "阿禾"])
         weilin, huli = polarity["characters"]
-        self.assertEqual([weilin["totalHits"], huli["totalHits"]], [10, 12])
-        self.assertEqual(weilin["actual"], {"positive": 10, "neutral": 90, "negative": 0})
+        self.assertEqual([weilin["totalHits"], huli["totalHits"]], [9, 11])
+        self.assertEqual(weilin["actual"], {"positive": 11, "neutral": 89, "negative": 0})
         self.assertEqual(weilin["target"], {"positive": 35, "neutral": 20, "negative": 45})
-        self.assertEqual(weilin["diff"], {"positive": -25, "neutral": 70, "negative": -45})
-        self.assertEqual(huli["actual"], {"positive": 0, "neutral": 92, "negative": 8})
-        self.assertEqual(huli["diff"], {"positive": -35, "neutral": 72, "negative": -37})
+        self.assertEqual(weilin["diff"], {"positive": -24, "neutral": 69, "negative": -45})
+        self.assertEqual(huli["actual"], {"positive": 0, "neutral": 91, "negative": 9})
+        self.assertEqual(huli["diff"], {"positive": -35, "neutral": 71, "negative": -36})
         self.assertEqual([weilin["status"], huli["status"]], ["fail", "fail"])
         self.assertEqual(
             [(i["code"], i["severity"], i["title"]) for i in report["issues"] if i["code"].startswith("polarity_")],
