@@ -11,7 +11,7 @@
 
 > 文章千古事，得失寸心知。 —— 杜甫《偶题》
 
-**当前版本**：应用 `1.0.0` · 引擎 `4.0.0` · 词库 `4.0.0`（7 库 / 2,404 条）· 数据格式 `v1`
+**当前版本**：应用 `1.0.1` · 引擎 `4.1.0` · 词库 `4.1.0`（7 库 / 2,378 条）· 数据格式 `v1`。本次安全、并发、引擎与 UI 修复见 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md)。
 
 ![章法工作台](docs/screenshots/v4-workbench-default.png)
 
@@ -51,11 +51,11 @@
 - **七区工作台**：主要对话人物、叙事要素配比、角色与场景倾向、词性占比、行文规矩、用词复用、句式多样性。
 - **九区报告**：总评、配比对照、语言校验、角色与场景倾向、角色与规则、标签与极性、标注正文、问题与建议、AI 提示词。
 - **六项语言校验**：词性占比、单类词频占比、单词重复次数、欧化句式、角色与场景倾向、句式多样性（含句首锚点）。
-- **七库词库**：情感、动作、神态表情、心理状态、外貌描写、场景、比喻 / 意象，共 2,404 条；支持五级极性、语境敏感、复合动作、言语行为与自拟词条。
+- **七库词库**：情感、动作、神态表情、心理状态、外貌描写、场景、比喻 / 意象，共 2,378 条（4.1.0 清退 62 个场景库词条）；支持五级极性、语境敏感、复合动作、言语行为与自拟词条。
 
 它离线运行在 `127.0.0.1`，不登录、不联网、不上传稿件；数据只写在本机数据目录。**AI 只是可选的最后一步**：报告里会生成一段包含规则、命中与问题位置的提示词，由你主动复制给任意外部 AI。
 
-详细规则、默认值、算法口径与迁移说明见完整手册：[docs/USER_GUIDE.md](docs/USER_GUIDE.md)。当前版本契约见 [V4_CONTRACT.md](V4_CONTRACT.md)。
+详细规则、默认值、算法口径与迁移说明见完整手册：[docs/USER_GUIDE.md](docs/USER_GUIDE.md)。v1.0.0 基线契约见 [V4_CONTRACT.md](V4_CONTRACT.md)；v1.0.1 的现行行为（CORS、单实例、revision、引擎 4.1.0、内置 7 词性）以 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md) 为准。
 
 ## 功能亮点
 
@@ -63,12 +63,12 @@
 - **规矩先于打分**：七区全部可视化可调。例：对话 55% / 旁白 15% / 动作 12% / 情态 8% / 场景 10%；角色与场景各有独立的「正 / 中 / 负」目标；词性占比 25/55/20，中性始终计入；复用与句式各自有开关和上下限。
 - **逐角色独立倾向**：每位角色都有独立开关与三桶目标（默认 35/20/45），场景使用独立目标（默认 20/20/60）；报告逐角色给出五级极性分布、三桶达成情况与偏差。可在 01 区右键角色快速切换是否判定。
 - **防止模板化对白**：对白句式模板 + **句首锚点**（人物名 / 人称代词 / 引号 / 其他）双检查；连续窗口内重复超限、或角色名反复出现在段首会提示。窗口 3 / 上限 3 这类会空转的设置会自动夹紧为 3 / 2。
-- **六项语言校验 + 欧化句式**：词性占比、单类词频占比（默认上限 25%）、单词重复次数（默认上限 10 次）、欧化句式（长定语、的/地/得连用、当……时、万能动词 + 抽象名词、……之一）、角色与场景倾向、句式多样性；「允许非正式表达」开关可放宽书面语约束。
-- **2,404 条七库词库**：五级极性（强正 / 弱正 / 中性 / 弱负 / 强负）、语境敏感词双例句、复合动作标签与 15 个言语行为；支持搜索、筛选、分组、排序、右键改标签 / 极性 / 语境，以及新增与撤销删除。
+- **六项语言校验 + 欧化句式**：词性占比、单类词频占比（默认上限 25%）、单词重复次数（默认上限 10 次）、欧化句式（长定语、的/地/得连用、万能动词 + 抽象名词、……之一为高置信度提醒；`当……时` 仅低置信度提示，`每当……时` / `正当……时` 不计）、角色与场景倾向、句式多样性；「允许非正式表达」只控制提示展示，不改变校验结果或得分。
+- **2,378 条七库词库（4.1.0）**：五级极性（强正 / 弱正 / 中性 / 弱负 / 强负）、语境敏感词双例句、复合动作标签与 15 个言语行为；内置在库 7 个词性（代词 0 条；8 类枚举仍保留给自定义词条）；支持搜索、筛选、分组、排序、右键改标签 / 极性 / 语境，以及新增与撤销删除。
 - **报告可追溯**：每条问题附原文摘句、段落定位与依据；逐词五级极性可在「标注正文」中查看；可从问题跳回正文。
 - **历史与撤回**：最多保留 30 份报告；支持多选批量删除与 8 秒内撤销，过期或离页后彻底删除。
-- **带走结果**：导出 Markdown / JSON、打印，或复制 9 区中的 AI 提示词再接给外部工具；迁移只增不覆盖，旧报告仍可打开（缺的新区块显示空态）。
-- **完整验证**：214 项后端单测；并用 Playwright 在真实浏览器完成工作台、报告、词库、历史与整包 E2E 验收（详见完整手册 §9）。
+- **带走结果**：导出 Markdown / JSON、打印，或复制 9 区中的 AI 提示词再接给外部工具；迁移只增不覆盖，旧报告仍可打开（缺的新区块显示空态）；v1.0.1 不自动重算旧报告。
+- **完整验证**：274 项后端单测（六套件，3 项可选语料复核默认 skip）；本轮另用 Playwright 在真实浏览器完成布局 40/40 项与 revision 冲突流程 41/41 验收（详见 [v1.0.1 实施报告](docs/V1.0.1_IMPLEMENTATION_REPORT.md)）。
 
 ## 界面预览
 
@@ -77,10 +77,12 @@
 | ![工作台](docs/screenshots/v4-workbench-default.png) | ![逐角色倾向](docs/screenshots/v4-workbench-tendency.png) |
 | **语言校验总览** | **逐角色倾向报告** |
 | ![语言校验](docs/screenshots/v4-report-language.png) | ![逐角色倾向报告](docs/screenshots/v4-report-polarity.png) |
-| **词库与标签 · 2,404 条** | **句式多样性与句首锚点** |
+| **词库与标签（v4.0.0 历史截图，现 2,378 条）** | **句式多样性与句首锚点** |
 | ![词库](docs/screenshots/v4-lexicon-2404.png) | ![句式多样性](docs/screenshots/v4-report-diversity.png) |
 
 更多截图见 [docs/USER_GUIDE.md §12.4](docs/USER_GUIDE.md#124-截图索引) 与 [docs/screenshots](docs/screenshots)。
+
+> 本节的 `v4-*.png` 是 v4.0.0 / v1.0.0 时期的历史截图（词库仍显示 2,404 条）；v4.1.0 清退 62 个场景库词条后为 2,378 条。v1.0.1 的 UI 修复截图与验证见 [docs/V1.0.1_IMPLEMENTATION_REPORT.md](docs/V1.0.1_IMPLEMENTATION_REPORT.md)。
 
 ## 技术栈
 
@@ -90,12 +92,14 @@
 | 前端 | React 18 + TypeScript 5.7 + Vite 6 + lucide-react（构建产物 `web/dist/` 由构建生成，不入库） |
 | 桌面壳 | PyInstaller onefile / onedir + C# 自解压启动器（.NET Framework `csc.exe`）；Edge `--app` 应用窗口 |
 | 存储 | `<数据目录>/state.json`（原子写）+ `exports/`；无数据库、无账号、无遥测 |
-| 测试 | Python `unittest`（214 项）；交付阶段另有 Playwright E2E 验收（不随仓库分发） |
+| 测试 | Python `unittest`（274 项，六套件，3 项可选语料复核默认 skip）；另有 Playwright 验收脚本与证据（不随仓库分发，见实施报告） |
 | 发布 | Windows 10/11 x64；`build.ps1` 一键完成前端 → PyInstaller → SFX → 冒烟 |
 
 ## 安装方式
 
 ### 方式一：Windows 发布包（推荐）
+
+> **v1.0.1 说明**：本轮 W1 + W2 修复**尚未重新打包**；仓库内与 Releases 中现有的 `v1.0.0` 发布包不包含这些修复。要使用 v1.0.1，请按「方式二：从源码运行」构建并启动；发布包将在重新构建、双 exe 冒烟并更新哈希后发布，详见实施报告。
 
 **要求**：Windows 10/11 x64；建议安装 Microsoft Edge（找不到时会回退到系统默认浏览器）。
 
@@ -142,10 +146,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ### 运行测试
 
 ```powershell
-python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_server backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 -v
+python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 -v
 ```
 
-当前四个套件共 **214** 项（引擎 57 / 服务 113 / 词库 44）。其中 3 项是可选的语料出处复核：把环境变量 `ZHANGFA_CORPUS_DIR` 指向与 v4 采词时一致的 28 篇本地语料副本才启用；未设置或本地语料副本已被编辑（篇数 / 字数口径变化）时自动 skip，其余测试可在任意克隆中直接运行。
+当前六个套件共 **274** 项（引擎 57 / 引擎修复 27 / 服务 113 / 后端修复 33 / 词库 44）。其中 3 项是可选的语料出处复核：把环境变量 `ZHANGFA_CORPUS_DIR` 指向与 v4 采词时一致的 28 篇本地语料副本才启用；未设置或本地语料副本已被编辑（篇数 / 字数口径变化）时自动 skip，其余测试可在任意克隆中直接运行。
 
 ## API 配置说明
 
@@ -153,28 +157,29 @@ python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_server b
 
 **不需要，也没有任何云端 API Key、Token 或密码。** 章法不调用 OpenAI、Anthropic 等任何外部模型或云服务，也不发送遥测。它提供的是一个仅供本机使用的 HTTP API：
 
-- 只绑定 `127.0.0.1`，没有账号与鉴权——**不要反向代理到公网或暴露到局域网**。
+- 只绑定 `127.0.0.1`，没有账号与鉴权——**不要反向代理到公网或暴露到局域网**。v1.0.1 起服务只接受回环 Host（`127.0.0.1` / `localhost` / `[::1]`），CORS 默认同源、对其他源返回 `403` 且不带放行头；确需可信跨源工具时用 `ZHANGFA_ALLOWED_ORIGINS` 显式列出 origin。
 - 默认端口自动分配；实际端口、地址、数据目录写在 `<数据目录>/runtime.json`，也可通过 `--port` 固定。
+- 同一个数据目录有跨进程独占锁：第二个实例会在启动时被拒绝，不再出现两个进程交替写同一份 state；同一端口也不会被两个实例静默共用。
 - 若未来扩展外部模型接入，请把密钥放进 `.env` / `.env.local`（它们已被 [.gitignore](.gitignore) 排除，绝不要提交到 Git）。
 
 ### 本地 HTTP API
 
-所有请求 / 响应为 UTF-8 JSON；错误格式统一为 `{"error": "..."}`。常用接口：
+所有请求 / 响应为 UTF-8 JSON。v1.0.0 的错误体为 `{"error": "..."}`；v1.0.1 起并发与请求校验错误另带 `code` 与 `revision`（如 `{"error":"…","code":"revision_conflict","revision":12}`）。常用接口：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/api/health` | 存活检查：`{ok, name, version}` |
-| `GET` | `/api/bootstrap` | 首屏全量状态：`{project, lexicon, reports, meta}`（含数据目录、词库数、报告数、引擎版本） |
-| `PUT` | `/api/project` | 保存整个项目（校验 + 归一 + `updatedAt`）；字段错误返回 422 |
-| `POST` | `/api/demo` | 恢复示例稿《雾港来信》并保存 |
-| `POST` | `/api/check` | 保存项目 → 运行引擎 → 报告入历史；返回 `{report, project, reports}` |
+| `GET` | `/api/bootstrap` | 首屏全量状态：`{project, lexicon, reports, meta, revision}`；响应头 `ETag: "<revision>"` |
+| `PUT` | `/api/project` | 保存整个项目（校验 + 归一 + `updatedAt`）；需 `If-Match`；字段错误 422 |
+| `POST` | `/api/demo` | 恢复示例稿《雾港来信》并保存；需 `If-Match` |
+| `POST` | `/api/check` | 保存项目 → 运行引擎 → 报告入历史；需 `If-Match`；返回 `{report, project, reports, revision}` |
 | `GET` | `/api/reports` / `GET /api/reports/<id>` | 历史摘要列表 / 单份完整报告 |
-| `DELETE` | `/api/reports/<id>` / `POST /api/reports/bulk-delete` | 单条删除 / 批量删除（`{ids:[...]}`） |
-| `PUT` | `/api/lexicon` / `POST /api/lexicon/reset` | 整库替换（≤ 5,000 条）/ 恢复内置 2,404 条 |
+| `DELETE` | `/api/reports/<id>` / `POST /api/reports/bulk-delete` | 单条删除 / 批量删除（`{ids:[...]}`）；需 `If-Match`；成功返回 `revision` 与剩余摘要 |
+| `PUT` | `/api/lexicon` / `POST /api/lexicon/reset` | 整库替换（≤ 5,000 条）/ 恢复内置 2,378 条；需 `If-Match` |
 | `POST` | `/api/export` | `{reportId, format:"md"\|"json"}` → 写入 `<数据目录>/exports/` |
 | `POST` | `/api/open-folder` | 打开 `exports` 或 `data` 目录 |
 
-完整参数、错误码与语义见 [docs/USER_GUIDE.md §12.2](docs/USER_GUIDE.md#122-http-api)。
+**v1.0.1 变更请求规则**：7 个变更端点（`PUT /api/project`、`PUT /api/lexicon`、`POST /api/lexicon/reset`、`POST /api/demo`、`POST /api/check`、`DELETE /api/reports/<id>`、`POST /api/reports/bulk-delete`）必须带 `If-Match`，值取自最近一次 bootstrap / 变更响应的 `revision`；`If-Match: 3`、`If-Match: "3"`、`If-Match: W/"3"` 均可。缺失返回 `428 revision_required`，格式错误返回 `400 revision_invalid`，基于旧 revision 返回 `409 revision_conflict` 并附当前最新 `revision`（重新读取或合并后重试）。成功响应顶层带新 `revision` 和 `ETag`。所有 `GET`、`OPTIONS`、`/api/export`、`/api/open-folder` 不需要 `If-Match`。CORS 细节、Host 校验、单实例与数据校验见 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md)；v1.0.0 完整错误码见 [docs/USER_GUIDE.md §12.2](docs/USER_GUIDE.md#122-http-api)。
 
 ### 命令行与环境变量
 
@@ -187,6 +192,7 @@ python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_server b
 | `ZHANGFA_DATA_DIR` | — | 等价于 `--data-dir`（未显式传参时生效） |
 | `ZHANGFA_EDGE` | 自动发现 | 指定 `msedge.exe` 路径（找不到 Edge 时手动指路） |
 | `ZHANGFA_EDGE_PROFILE` | `<数据目录>\edge-profile` | 指定 Edge 专用配置目录，不碰日常 Edge 配置 |
+| `ZHANGFA_ALLOWED_ORIGINS` | 空（只允许同源） | 逗号分隔的精确 `http(s)` origin 白名单；`*`、`file://`、带路径项会被忽略 |
 
 未显式指定数据目录时，依次尝试：`%LOCALAPPDATA%\Zhangfa` → exe 同级 `ZhangfaData\` → `%USERPROFILE%\Documents\Zhangfa` → `%USERPROFILE%\.zhangfa` → `%TEMP%\ZhangfaData`。构建期变量（`ZHANGFA_NODE`、`ZHANGFA_PNPM_CJS`、`ZHANGFA_PYTHON`、`ZHANGFA_RUNTIME_DEPS`）见完整手册 §2.5 / §10.2。
 
@@ -196,17 +202,21 @@ python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_server b
 # 终端 A：只起服务（自动端口写入 <数据目录>\runtime.json）
 .\release\章法.exe --no-window --port 8765 --data-dir .\ZhangfaData
 
-# 终端 B：健康检查与运行审校
-Invoke-RestMethod http://127.0.0.1:8765/api/health
-$project = (Invoke-RestMethod http://127.0.0.1:8765/api/bootstrap).project
-$result  = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/check `
+# 终端 B：健康检查与运行审校（v1.0.1：变更请求带 If-Match）
+$base = 'http://127.0.0.1:8765'
+Invoke-RestMethod "$base/api/health"
+$state   = Invoke-RestMethod "$base/api/bootstrap"
+$project = $state.project
+$result  = Invoke-RestMethod -Method Post -Uri "$base/api/check" `
+  -Headers @{ 'If-Match' = '"' + $state.revision + '"' } `
   -ContentType 'application/json; charset=utf-8' `
   -Body (@{ project = $project } | ConvertTo-Json -Depth 20)
 $result.report.score          # 0–100
 $result.report.verdict        # 示例稿：good
+$result.revision              # 本次提交后的最新 revision
 ```
 
-> 提示：`/api/check` 接收完整 Project 对象；最方便的做法是从 `/api/bootstrap` 取当前项目、在程序里修改字段后整体 PUT 或提交，避免漏字段。
+> 提示：`/api/check` 接收完整 Project 对象；最方便的做法是从 `/api/bootstrap` 取当前项目、在程序里修改字段后整体 PUT 或提交，避免漏字段。v1.0.0 发布包不接受上述 `If-Match`（它尚不支持 revision），此示例对应源码 v1.0.1；若收到 `409`，用响应中的 `revision` 重新读取后再提交。
 
 ## 使用流程
 
@@ -225,11 +235,11 @@ zhangfa/
 ├─ build.ps1                  一键构建：前端 → PyInstaller → SFX → 完整性标签 → 冒烟
 ├─ backend/                   纯标准库 Python 后端
 │  ├─ engine.py               审校引擎：切分、词库命中、六项校验、评分、报告、提示词
-│  ├─ lexicon_seed.py         七库 2,404 条词库种子（v4.0.0）
+│  ├─ lexicon_seed.py         七库 2,378 条词库种子（v4.1.0；内置 7 词性，清退 62 个场景泛词）
 │  ├─ samples.py              示例稿《雾港来信》与默认项目
 │  ├─ storage.py              state.json 读写 / 校验 / 迁移 / 历史 / 词库
 │  ├─ server.py               本地 HTTP API 与静态资源托管
-│  └─ tests/                  4 个 unittest 套件（214 项）
+│  └─ tests/                  unittest 套件（v1.0.0 的 4 套 + v1.0.1 的 2 套回归：test_engine_fixes / test_backend_fixes）
 ├─ web/                       React + TypeScript + Vite 前端
 │  ├─ src/pages/              Workbench / Report / Lexicon / History
 │  ├─ src/lib/                类型、常量、全局状态与 API 客户端
@@ -238,6 +248,8 @@ zhangfa/
 ├─ docs/
 │  ├─ USER_GUIDE.md           完整使用手册（原 README；规则 / 数据 / 构建 / API 全解）
 │  ├─ OPEN_SOURCE_AUDIT.md    开源前敏感信息与隐私检查报告
+│  ├─ V1.0.1_CONTRACT_DELTA.md       v1.0.1 现行行为增量契约（CORS / 单实例 / revision / 引擎 4.1.0 / UI）
+│  ├─ V1.0.1_IMPLEMENTATION_REPORT.md v1.0.1 实施、验证与未完成项
 │  └─ screenshots/            界面截图（v4 与历史版本）
 ├─ vendor/pyinstaller/        离线 PyInstaller 依赖（构建打包用）
 ├─ V4_CONTRACT.md             当前版本契约；V2 / V3 为历史留档
@@ -261,20 +273,24 @@ zhangfa/
 | 文档 | 内容 |
 | --- | --- |
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 完整使用手册：七区 / 九区、六项算法、词库、迁移、测试、构建、故障排查、HTTP API |
+| [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md) | **现行** v1.0.1 增量契约：Host/CORS、单实例与 revision、数据校验、引擎 4.1.0、UI-01/02、已知边界 |
+| [docs/V1.0.1_IMPLEMENTATION_REPORT.md](docs/V1.0.1_IMPLEMENTATION_REPORT.md) | v1.0.1 实施 / 验证报告：逐项改动、实测数字、未完成与发布前待办 |
 | [V4_CONTRACT.md](V4_CONTRACT.md) | v4 数据模型、校验规则、报告结构、词库不变量与验收口径 |
 | [V3_CONTRACT.md](V3_CONTRACT.md) / [V2_CONTRACT.md](V2_CONTRACT.md) | 历史版本契约（只读留档） |
 | [docs/OPEN_SOURCE_AUDIT.md](docs/OPEN_SOURCE_AUDIT.md) | 推送 GitHub 前的密钥扫描、隐私与可移植性检查 |
 | [SHA256SUMS.txt](SHA256SUMS.txt) | 发布件与随附文档的 SHA-256 清单 |
 
-版本号含义：应用 `1.0.0`（`backend/__init__.py`、`/api/health`）；引擎 `4.0.0`（报告 `meta.version`）；词库 `4.0.0`（state 的 `lexiconSeedVersion`）；`state.json` 的 `version` 仍为 `1`。
+版本号含义：应用 `1.0.1`（`backend/__init__.py`、`/api/health`）；引擎 `4.1.0`（报告 `engineVersion` / `meta.version`）；词库 `4.1.0`（state 的 `lexiconSeedVersion`）；`state.json` 的 `version` 仍为 `1`。v1.0.0 的历史报告与旧 `USER_GUIDE` 数字不回溯改写。
 
 ## 已知限制
 
 - **Windows 优先**：发布包与构建脚本面向 Windows 10/11 x64；其他平台可用源码起本地服务并在浏览器使用（Edge 应用窗口在非 Windows 环境不可用）。
-- **单机单用户**：同一数据目录不要同时开多个实例；没有跨进程文件锁。
-- **启发式而非完整语法分析**：词库匹配、欧化 5 类、角色 / 场景归属、句式模板、句首锚点、语气推断均为规则推断，可能漏报或误报；语境敏感词请按双例句人工复核。
+- **单机单用户与并发**：v1.0.1 起同一数据目录有跨进程独占锁、同一端口不可双绑；仍不支持多人协作编辑。revision 冲突时界面提示「保存冲突 · 重新载入」，不会自动合并两份稿；以服务端已确认版本为准。未重新打包的 `v1.0.0` 发布包不具备这些保护。
+- **启发式而非完整语法分析**：词库匹配、欧化 5 类、角色 / 场景归属、句式模板、句首锚点、语气推断均为规则推断，可能漏报或误报；欧化高置信度命中才影响语言校验，`当……时` 等低置信度提示只是提示；语境敏感词请按双例句人工复核。
+- **内置词性为 7 类**：v4.1.0 清退全部场景代词后，内置库有形容词 / 动词 / 名词 / 副词 / 量词 / 介词·方位词 / 拟声词；8 类 `wordClass` 枚举仍保留给自定义词条与旧数据校验，但不再声称“内置 8 词性”。
 - **`maxRepeat` 上限为窗口 − 1**：窗口 5 时默认上限 2；这是 v4 为避免「3 / 3 永不违规」而做的修正。
-- **旧报告不回溯补数据**：v1 / v2 / v3 旧报告仍可打开，但缺少的新区块显示旧版空态；需重新审校才能得到 v4 结果。
+- **旧报告不回溯补数据**：v1 / v2 / v3 旧报告仍可打开，但缺少的新区块显示旧版空态；v4.0.0 旧报告保留原结果与 `engineVersion`，**v1.0.1 不自动重算**，需重新审校才能得到 4.1.0 结果；本轮尚未增加“旧规则生成”的告警提示。
+- **v1.0.1 尚未重新打包**：仓库内 `release\章法-v1.0.0-win64.zip` 与 `SHA256SUMS.txt` 是 v1.0.0 历史产物；v1.0.1 需从源码构建运行，重新打包与双 exe 冒烟列为发布前待办（见实施报告）。
 - **数据规模**：最多 30 份历史报告；词库上限 5,000 条；导入 `.txt` ≤ 2 MB；JSON 请求体 ≤ 8 MB。
 - **不替代作者**：报告是对照你设定规矩的体检单，不是文学裁判；工具不会自动改正文。
 
@@ -287,7 +303,7 @@ zhangfa/
 1. 阅读 [V4_CONTRACT.md](V4_CONTRACT.md) 与 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)，保持报告字段、评分与默认值向后兼容。
 2. 修改后至少运行：
    ```powershell
-   python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_server backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 -v
+   python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 -v
    ```
    若改动前端，请运行 `cd web; pnpm build` 确认 TypeScript 与构建通过。
 3. 不要提交 `state.json`、`.env`、`exports/` 或 `release/` 等生成物；新词库 / 判定规则变更请同步更新契约与文档。

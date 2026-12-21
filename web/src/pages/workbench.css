@@ -2575,7 +2575,10 @@
   }
 
   .wb-paper {
-    position: static;
+    /* Keep the stacked-paper pseudo-elements (::before/::after) anchored to
+       the manuscript sheet. `static` makes them resolve against the page
+       instead, covering the hero at <= 1100px. */
+    position: relative;
     top: auto;
     height: auto;
     min-height: 0;

@@ -15,8 +15,10 @@
   （suffix；若同句还有下一组引号，则止于下一组引号前）。说话人取归属区中
   出现的配置角色名；优选紧跟在「名字 + 说话动词」结构里的名字，其次取
   prefix 中最先出现的名字，最后退到 suffix。
-* 词库（v3）：7 类（情感 / 动作 / 神态表情 / 心理状态 / 外貌描写 / 场景 /
-  比喻意象）× 8 词性 × 5 级极性；情感、心理、比喻意象不标极性。
+* 词库（v4.1）：7 类（情感 / 动作 / 神态表情 / 心理状态 / 外貌描写 / 场景 /
+  比喻意象）× 7 词性（形容词 / 动词 / 名词 / 副词 / 量词 / 介词·方位词 / 拟声词）
+  × 5 级极性；情感、心理、比喻意象不标极性。v4.1 清退全部场景代词后，内置
+  词库「代词」0 条；「代词」仍保留在 8 类词性枚举中供自定义词条使用。
 * 占比：段落被不重叠的 span 完整铺满。引号对白（含引号）是 dialogue；
   其余按 。！？!?；;，,、：: 切小句，按动作 / 神态或心理 / 场景词命中数最多者
   归类（并列按 动作 > 情态 > 场景；情感、外貌、意象落旁白），无命中归 narration。
@@ -35,8 +37,9 @@
   否定词推断，来源记 verb / punctuation / default。
 * 用词复用（v2）：只统计长度 ≥2 的词条命中，按 (词, 类别) 分组；单类词频占比
   在词性类别命中 ≥4 次时才评估，share/count 严格大于上限才算超限。
-* 欧化句式（v2）：五类启发式提醒，需人工复核、不替代语法分析；允许非正式
-  表达时仅提示、不计分。
+* 欧化句式（v2 / v4.1）：五类启发式提醒，需人工复核、不替代语法分析；高置信度
+  命中 1–4 处记 warn（提醒）、≥5 处记 fail，低置信度（当……时）仅 info、不计 fail；
+  allowInformal 只把高置信度提示降为 info，不改变校验结论与得分。
 * 加权评分：要素配比 35% + 角色检查 15% + 规则检查 40% + 语言校验 10%
   （缺项时按权重重新归一）：pass=100、warn=55（角色 warn 为 50）、fail=0；
   配比按偏差在 pass 区给满分，warn 区 100→55 线性衰减，fail 区继续衰减到 0。
@@ -56,7 +59,7 @@ from typing import Any, Iterable, Sequence
 # ---------------------------------------------------------------------------
 
 ENGINE_NAME = "zhangfa-engine"
-ENGINE_VERSION = "4.0.0"
+ENGINE_VERSION = "4.1.0"
 
 ELEMENT_KEYS: tuple[str, ...] = ("dialogue", "narration", "action", "modality", "scene")
 TOGGLE_KEYS: tuple[str, ...] = ("narration", "action", "modality", "scene")
@@ -147,6 +150,12 @@ VERDICT_LABELS: dict[str, str] = {
 }
 VALID_SENTIMENTS = ("positive", "negative", "neutral")
 VALID_WORD_CLASSES = ("动词", "形容词", "副词", "名词", "量词", "代词", "介词/方位词", "拟声词")
+# v4.1（ENG-03）：内置词库清退全部场景代词后，在库词性为 7 类；「代词」仍在
+# VALID_WORD_CLASSES 枚举内，供自定义词条校验与 UI 添加使用，但不计入内置口径。
+BUILTIN_WORD_CLASSES = ("形容词", "动词", "名词", "副词", "量词", "介词/方位词", "拟声词")
+BUILTIN_WORD_CLASS_LABELS = tuple(
+    "介词·方位词" if word_class == "介词/方位词" else word_class for word_class in BUILTIN_WORD_CLASSES
+)
 DEFAULT_TITLE = "未命名"
 
 DEFAULT_SHARES: dict[str, float] = {
@@ -329,14 +338,15 @@ METHOD_NOTE = (
     "。！？!?；;，,、：: 切成小句，依动作 / 神态表情或心理状态 / 场景词命中数最多者归类"
     "（并列按动作→情态→场景；情感、外貌描写、比喻意象不单独归要素，落「旁白」），无命中归"
     "「旁白」；百分比用最大余数法取整，使已启用要素实测合计 100%。"
-    "词库采用 7 类（情感 / 动作 / 神态表情 / 心理状态 / 外貌描写 / 场景 / 比喻意象）、8 词性"
-    "（动词 / 形容词 / 副词 / 名词 / 量词 / 代词 / 介词·方位词 / 拟声词）与 5 级极性（强正面 / "
+    "词库采用 7 类（情感 / 动作 / 神态表情 / 心理状态 / 外貌描写 / 场景 / 比喻意象）、7 词性"
+    "（形容词 / 动词 / 名词 / 副词 / 量词 / 介词·方位词 / 拟声词）与 5 级极性（强正面 / "
     "弱正面 / 中性 / 弱负面 / 强负面，区别于旧 3 级情感倾向）。词性占比只统计带极性的 4 类"
     "（动作 / 神态表情 / 外貌描写 / 场景），按已启用三桶（正面 / 中性 / 负面，中性始终计入）"
     "归一，与 stats.sentiment 同源；用词复用只统计长度 ≥2 的词条命中，按（词，类别）分组，"
     "单类词频占比仅在词性类别命中 ≥4 次时评估，占比与次数严格超过上限才算超限；欧化句式校验"
-    "为启发式规则提醒，需人工复核，不替代语法分析；非正式表达只作风格提示、不直接计分，开启"
-    "「允许非正式表达」后欧化句式仅提示、不计分。角色与场景倾向（5 级逐词 → 三桶 actual 与"
+    "为启发式规则提醒，需人工复核，不替代语法分析：高置信度命中 1–4 处记提醒（warn）、"
+    "≥5 处记未通过（fail），「当……时」只作低置信度提示（info）、不计入 fail 判定；开启"
+    "「允许非正式表达」只把高置信度提示降为 info，不改变语言校验结论与得分。角色与场景倾向（5 级逐词 → 三桶 actual 与"
     "目标比较；目标按角色逐项设定、缺省沿用角色组目标，角色有效启用 = 角色组总闸 && 角色"
     " polarityEnabled；语境敏感词仅按默认倾向自动统计，请人工复核）、句式多样性（按说话人位置与"
     "归属区属性归类的 pattern 滑窗重复检测，并对非空段落句首按人物名 > 人称代词 > 引号 > 其他"
@@ -391,6 +401,14 @@ EUROPEANIZED_METHOD_NOTE = (
     "欧化句式校验为启发式规则提醒：检测到的是可疑句式，需人工复核，不替代语法分析；"
     "段落/偏移可定位到原句（偏移相对该段 text），请结合语境决定是否改写。"
 )
+# 4.1.0（ENG-02/04）：五类启发式分两档置信度——
+#   high：长定语前置 / 的·地·得 连用 / 万能动词 / ……之一 → 命中 1–4 处记 warn、≥5 处记 fail；
+#   low ：当……时 → 只作低置信度风格提示，不计入 fail 判定、不计分。
+# allowInformal 只影响提示的展示方式，不改变状态、判定线与得分。
+EUROPEANIZED_LOW_CONFIDENCE_KEYS: tuple[str, ...] = ("dang_shi",)
+EUROPEANIZED_LOW_CONFIDENCE_SUGGESTION = (
+    "先人工复核：若语境确实偏书面，可删去“当”，或改为“在……的时候 / ……时”；自然的时间表达可保留。"
+)
 
 _EURO_BOUNDARY = set("，。！？；：、\n,.!?;:…—") | set("“”「」『』\"'（）()《》〈〉【】[]")
 
@@ -417,8 +435,8 @@ _DE_ACTION_VERBS: tuple[str, ...] = (
     "看", "望", "走", "跑", "跳", "站", "坐",
 )
 _DE_COMPLEMENTS: tuple[str, ...] = (
-    "喘不过气", "说不出", "不得了", "起来", "下去", "一样", "非常", "要命", "厉害",
-    "很", "不", "直", "都", "连", "像", "似",
+    "喘不过气", "上气不接下气", "说不出", "不得了", "起来", "下去", "一样", "非常", "要命", "厉害",
+    "很", "不行", "不成", "不住", "要死", "够呛", "过分", "离谱",
 )
 _DE_STATE_WORDS: tuple[str, ...] = (
     "高兴", "激动", "兴奋", "紧张", "害怕", "委屈", "难过", "开心", "快乐",
@@ -432,15 +450,32 @@ def _alt_re(words: Sequence[str]) -> str:
     return "|".join(re.escape(word) for word in sorted(words, key=lambda w: (-len(w), words.index(w))))
 
 
-_DE_ADV_RE = re.compile(f"(?:{_alt_re(_DE_ADVERBS)})的(?=[\u4e00-\u9fff])")
-_DE_EMOTION_ACTION_RE = re.compile(f"(?:{_alt_re(_DE_EMOTIONS)})的(?:{_alt_re(_DE_ACTION_VERBS)})")
+# 4.1.0（ENG-02）：“的→地/得”只在后面确实接动作/状态谓词时才成立。
+# “淡淡的香水味”“轻轻的脚步声”“微微的笑容”里的“的”是正常定语，不能误报。
+# 单字“笑/哭”后接“容/声/意/脸…”时是名词（笑容、哭声），同样不算动作。
+_DE_VERB_NEXT = (
+    r"(?:笑(?!容|声|意|脸|颜|话|眯|窝|纹)|哭(?!声|腔|脸|泣)|"
+    r"[看望盯瞥瞪瞟扫说问答喊叫走跑跳站坐躺蹲跪冲飞扑握抓拍推拉扯扔放拿提举伸缩退靠停想摸碰戳踢咬咽喘颤抖垂晃撇抿咧哼嗤叹皱转回抬低摇点关开按敲撕拆洗擦抹搂牵挽扶托捧端捏揉搓捂掩堵挡躲闪挪爬滚翻跃踏踩])"
+)
+_DE_ACTION_RE = re.compile(
+    f"(?:{_alt_re([v for v in _DE_ACTION_VERBS if v not in ('笑', '哭')])}|笑(?!容|声|意|脸|颜|话|眯|窝|纹)|哭(?!声|腔|脸|泣))"
+)
+
+_DE_ADV_RE = re.compile(f"(?:{_alt_re(_DE_ADVERBS)})的(?={_DE_VERB_NEXT})")
+_DE_EMOTION_ACTION_RE = re.compile(f"(?:{_alt_re(_DE_EMOTIONS)})的(?:{_DE_ACTION_RE.pattern})")
 _DE_STATE_COMPLEMENT_RE = re.compile(f"(?:{_alt_re(_DE_STATE_WORDS)})的(?:{_alt_re(_DE_COMPLEMENTS)})")
+# 4.1.0（ENG-02）：这些固定词里的“的”不算“的”字堆叠（“他的目的很明确”等）。
+_DE_FIXED_WORDS: tuple[str, ...] = (
+    "的的确确", "有的放矢", "无的放矢", "众矢之的", "一语中的",
+    "有的人", "有的", "目的", "的确", "的士", "标的", "的哥", "打的",
+)
+_DE_FIXED_DE_RE = re.compile(_alt_re(_DE_FIXED_WORDS))
 
 # 当……时（排除 当初/当时/当然 等固定词与 相当/应当 等误匹配）
 _DANG_SHI_RE = re.compile(
     r"(?<![相适应当恰充担上妥稳理必敢勾])(?:每|正)?当"
-    r"(?!初|然|时|天|年|晚|真|下|中|心|作|做|众|面|班|值|务|即|场|日|月|周|夜|成|选|上|铺|其)"
-    r"[^。！？!?；;\n]{2,32}?(?:之)?时"
+    r"(?!初|然|时|天(?!气)|年|晚|真|下|中|心|作|做|众|面|班|值|务|即|场|日|月|周|夜|成|选|上|铺|其)"
+    r"[^。！？!?；;\n]{2,32}?(?:之)?时(?!候)"
 )
 
 # 万能动词 + 抽象名词
@@ -461,6 +496,7 @@ _EMPTY_VERB_RE = re.compile(
 
 # ……之一（排除 三分之一/十分之一/百分之一 等分数）
 _ZHI_YI_FRACTION_RE = re.compile(r"^[零〇一二三四五六七八九十百千万亿两0-9]+分?$")
+_ZHI_YI_FRACTION_TAIL_RE = re.compile(r"[零〇一二三四五六七八九十百千万亿两0-9]+分$")
 
 # 非正式表达启发式
 _INFORMAL_PARTICLES: tuple[str, ...] = tuple("啊呀吧呢嘛哦啦咯呐呗哈嗯唉咦哼嘿呵哟喂嗨嘘哇呜呃唔噢喔")
@@ -1141,15 +1177,77 @@ def _find_occurrences(text: str, names: Sequence[str]) -> list[tuple[int, str]]:
     return out
 
 
+# ---- 说话人归属：对象位 / 小句主语 -------------------------------------------
+# 名字前若出现这些“指向对象”的标记（且中间不跨标点），该名字是动作或言语的
+# 对象（如「林夏对周予说」「林夏看着周予说」），不能当作说话人。单字
+# 「看/望/盯」不在此列，避免把「看见林夏说」里作主语的林夏误判成对象。
+_OBJECT_BEFORE_RE = re.compile(
+    r"(?:"
+    r"走到|走近|走向|来到|凑近|靠近|面向|对着|冲着|朝着|向着|"
+    r"看向|望向|转向|瞥向|瞪向|扫向|指向|"
+    r"看着|望着|盯着|瞪着|瞟着|瞥着|打量着|端详着|凝视着|注视着|"
+    r"看了看|望了望|打量|端详|凝视|注视|"
+    r"瞥了|瞪了|扫了|瞟了|看了|望了|盯了|"
+    r"拉住|握住|扶住|抱住|搂住|挽着|牵着|拉着|握着|扶着|抱着|"
+    r"拍了拍|推了推|碰了碰|戳了戳|拉了拉|扯了扯|"
+    r"拍了|推了|碰了|戳了|拉了|扯了|拽了|"
+    r"叫住|喊住|拦住|拦下|拽住|扯住|"
+    r"告诉|嘱咐|叮嘱|吩咐|"
+    r"对|向|朝|冲|跟|给|问|喊|叫"
+    r")"
+    r"[^，。！？；：、,.!?;:\s“”「」『』\"']{0,8}$"
+)
+
+# 小句没有出现人名时，若以这些代词/指代开头，说明主语是“她/他/大家…”这类
+# 无法消解到具体角色的成分：宁可标记未归属，也不强行归给最近的人名。
+_SUBJECT_PRONOUN_STARTS: tuple[str, ...] = (
+    "她", "他", "它", "我", "你", "您", "咱",
+    "这", "那", "大家", "自己", "别人", "别的", "别处", "彼此", "对方",
+    "谁", "什么", "怎么", "怎样", "如何", "有人", "无人", "各自", "一切",
+    "众人", "双方", "其中", "其他", "其余",
+)
+
+# 小句里是否出现“说话”动作。裸「道」不计（「知道/难道」会误命中），其余
+# 说话动词要求后面是标点/空白/常见助词，避免「说明」「问路」之类误判。
+_CLAUSE_SPEECH_RE = re.compile(
+    r"(?:"
+    + "|".join(
+        sorted((re.escape(v) for v in _SPEECH_VERBS if v != "道"), key=len, reverse=True)
+    )
+    + r")(?=$|[，。！？；：、,.!?;:\s”」』着了])"
+)
+
+
+def _is_object_position(seq: str, pos: int) -> bool:
+    """seq[pos:] 处的名字是否处在“对/看着/走向…”引导的对象位置。"""
+    window = seq[max(0, pos - 16) : pos]
+    cut = 0
+    for i, ch in enumerate(window):
+        if ch in _CLAUSE_DELIMS:
+            cut = i + 1
+    return bool(_OBJECT_BEFORE_RE.search(window[cut:]))
+
+
 def _owned_speech(seq: str, pos: int, name: str, names: Sequence[str]) -> bool:
-    """判断 seq[pos:] 处的名字是否紧跟（8 字内）一个属于自己的说话动词。"""
+    """判断 seq[pos:] 处的名字是否在 16 字内接一个属于自己的说话动词。
+
+    「林夏看着周予说」「林夏对周予说」里，周予处在对象位，可以跳过继续
+    找说话动词；若中间出现的是另一个作主语的人名，则不归当前名字。
+    """
     j = pos + len(name)
-    limit = min(len(seq), j + 8)
+    limit = min(len(seq), j + 16)
     others = [n for n in names if n and n != name]
     while j < limit:
+        skipped = False
         for other in others:
             if seq.startswith(other, j):
+                if _is_object_position(seq, j):
+                    j += len(other)
+                    skipped = True
+                    break
                 return False
+        if skipped:
+            continue
         for verb in _SPEECH_VERBS:
             if seq.startswith(verb, j):
                 return True
@@ -1160,17 +1258,72 @@ def _owned_speech(seq: str, pos: int, name: str, names: Sequence[str]) -> bool:
     return False
 
 
+def _clause_owner(
+    clause: str, names: Sequence[str], default: str | None
+) -> tuple[str | None, bool]:
+    """判断小句主语：返回 (归属角色或 None, 是否出现显式主语)。
+
+    - 小句里有作主语的人名 → 该角色；
+    - 只有代词/指代开头 → 显式主语但无法消解（None）；
+    - 没有主语 → 继承上一小句的 owner（default）。
+    """
+    for pos, name in _find_occurrences(clause, names):
+        if not _is_object_position(clause, pos):
+            return name, True
+    head = clause.lstrip(" \t\u3000，、；：:。！？!?")
+    if head and head.startswith(_SUBJECT_PRONOUN_STARTS):
+        return None, True
+    return default, False
+
+
+def _suffix_clause_owners(
+    suffix: str, names: Sequence[str]
+) -> list[tuple[int, int, str | None, bool]]:
+    """按小句主语切分引号后的归属文字：返回 (a, b, owner, explicit)。"""
+    out: list[tuple[int, int, str | None, bool]] = []
+    prev: str | None = None
+    for a, b in _split_clauses(suffix):
+        owner, explicit = _clause_owner(suffix[a:b], names, prev)
+        out.append((a, b, owner, explicit))
+        if explicit or owner is not None:
+            prev = owner
+    return out
+
+
+def _speaker_from_suffix(suffix: str, names: Sequence[str]) -> str | None:
+    """从引号后的归属描写推说话人：先看含说话动词的小句主语，再看显式人名。
+
+    「“你好。”她低声说，周予没有回头。」里含说话动词的小句主语是“她”，
+    无法消解 → 返回 None，而不是把后文出现的人名周予当说话人。
+    """
+    clauses = _suffix_clause_owners(suffix, names)
+    for a, b, owner, _explicit in clauses:
+        probe = suffix[a:b].replace("知道", "").replace("难道", "")
+        if _CLAUSE_SPEECH_RE.search(probe):
+            return owner
+    for _a, _b, owner, explicit in clauses:
+        if explicit and owner is not None:
+            return owner
+    return None
+
+
 def _pick_speaker(prefix: str, suffix: str, names: Sequence[str]) -> str | None:
     """推断一句对白的说话人：引号前的名字优先，其次才看引号后的归属。
 
     同段连续多句对白（如 ``林夏说：“A。”周予说：“B。”``）里，两句之间的
     「周予说：」既在上一句的 suffix、又是下一句的 prefix。此时必须让 prefix
     优先，否则上一句会被下一句的说话人抢走。
+
+    判断名字是否在说话时，先剔除「对/看着/走向…」引导的对象位：“林夏对
+    周予说”“林夏看着周予说”里的周予是听者，说话人是林夏。
     """
     if not names:
         return None
-    pre = _find_occurrences(prefix, names)
-    suf = _find_occurrences(suffix, names)
+    pre = [
+        (pos, name)
+        for pos, name in _find_occurrences(prefix, names)
+        if not _is_object_position(prefix, pos)
+    ]
     pre_owners = [
         (len(prefix) - (pos + len(name)), pos, name)
         for pos, name in pre
@@ -1181,17 +1334,7 @@ def _pick_speaker(prefix: str, suffix: str, names: Sequence[str]) -> str | None:
         return pre_owners[0][2]
     if pre:
         return pre[0][1]
-    suf_owners = [
-        (pos, pos, name)
-        for pos, name in suf
-        if _owned_speech(suffix, pos, name, names)
-    ]
-    if suf_owners:
-        suf_owners.sort(key=lambda item: (item[0], item[1]))
-        return suf_owners[0][2]
-    if suf:
-        return suf[0][1]
-    return None
+    return _speaker_from_suffix(suffix, names)
 
 
 def _detect_colon_dialogue(text: str, names: Sequence[str]) -> dict | None:
@@ -1578,7 +1721,7 @@ def _build_repetition(
     elif not any(scope["evaluated"] for scope in scopes):
         share_status = "pass"
         class_brief = "、".join(
-            f"{word_class} {class_totals[word_class]} 次" for word_class in VALID_WORD_CLASSES
+            f"{word_class} {class_totals[word_class]} 次" for word_class in BUILTIN_WORD_CLASSES
         )
         share_detail = (
             f"单类词频占比上限 {share_limit}%：各类命中均不足 4 次，未触发"
@@ -1702,6 +1845,9 @@ def _scan_de_chain(text: str) -> list[dict]:
 
     for match in _DE_ADJACENT_RE.finditer(text):
         pair = match.group(0)
+        # 4.1.0（ENG-02）：“的的确确 / 目的的确”里的“的的”属固定搭配，不是重复。
+        if pair == "的的" and text[match.start() : match.start() + 3] == "的的确":
+            continue
         add(
             match.start(),
             match.end(),
@@ -1709,7 +1855,10 @@ def _scan_de_chain(text: str) -> list[dict]:
         )
     for sentence in _DE_SENTENCE_RE.finditer(text):
         value = sentence.group(0)
-        count = value.count("的")
+        # 4.1.0（ENG-02）：统计前先扣除固定词里的“的”（目的 / 有的 / 的确 / 的士 …），
+        # 避免“他的目的……，他的目的……”这类正常句子被整句判成“的”字堆叠。
+        fixed = sum(match.group(0).count("的") for match in _DE_FIXED_DE_RE.finditer(value))
+        count = value.count("的") - fixed
         if count >= 4:
             add(
                 sentence.start(),
@@ -1741,10 +1890,14 @@ def _scan_dang_shi(text: str) -> list[dict]:
     out: list[dict] = []
     for match in _DANG_SHI_RE.finditer(text):
         fragment = match.group(0)
+        # 4.1.0（ENG-02/04）：以下都是自然中文，直接排除，不再算作欧化命中：
+        #   “每当……时 / 正当……时”是自然的时间连接；“当……的时候”是口语常用框架；
+        #   “当机立断”是成语。
         if fragment.startswith("每当") or fragment.startswith("正当"):
-            note = "“每当 / 正当……时”属自然用法，可保留；若句子偏长，可改为“……时”让句子更利落。"
-        else:
-            note = "“当……时”偏欧化：可删去“当”，或改为“在……的时候 / ……时”。"
+            continue
+        if fragment.startswith("当机立断") or fragment.endswith("的时候") or "的时候" in fragment:
+            continue
+        note = "低置信度提示：“当……时”偏书面；若语境确实书面化，可删去“当”或改为“在……的时候 / ……时”。自然的时间表达可保留。"
         out.append(
             {"start": match.start(), "end": match.end(), "text": fragment, "note": note}
         )
@@ -1756,6 +1909,13 @@ def _scan_empty_verb(text: str) -> list[dict]:
     nouns_by_len = sorted(_EMPTY_NOUNS, key=lambda word: (-len(word), _EMPTY_NOUNS.index(word)))
     for match in _EMPTY_VERB_RE.finditer(text):
         fragment = match.group(0)
+        # 4.1.0（ENG-02）：“工作坊 / 工作室 / 工作台…”是场所名词，不是“进行 + 工作”。
+        if (
+            fragment.endswith("工作")
+            and match.end() < len(text)
+            and text[match.end()] in "坊室台面间站证餐服量组队"
+        ):
+            continue
         verb = next((v for v in _EMPTY_VERBS if fragment.startswith(v)), _EMPTY_VERBS[0])
         noun = next((n for n in nouns_by_len if fragment.endswith(n)), "")
         out.append(
@@ -1784,7 +1944,8 @@ def _scan_zhi_yi(text: str) -> list[dict]:
             count += 1
         if count == 0:
             continue
-        if _ZHI_YI_FRACTION_RE.match(text[start:index]):
+        # 4.1.0（ENG-02）：三分之一 / 十分之一 / 百分之一 等分数不是“……之一”句式。
+        if _ZHI_YI_FRACTION_RE.match(text[start:index]) or _ZHI_YI_FRACTION_TAIL_RE.search(text[start:index]):
             continue
         fragment = text[start : index + 2]
         out.append(
@@ -1808,12 +1969,22 @@ _EUROPEANIZED_SCANNERS = {
 
 
 def _build_europeanized(paragraphs: Sequence[str], allow_informal: bool) -> dict:
-    """C3 欧化句式：五类启发式提醒；允许非正式表达时仅提示、不计分。"""
+    """C3 欧化句式（4.1.0）：启发式风格校验，按高置信度命中数判定。
+
+    - 高置信度（长定语 / 的·地·得 / 万能动词 / ……之一）命中 1–4 处 → 检查记为 warn（提醒）；
+      命中 ≥5 处 → fail（未通过，保持原判定线）。
+    - 低置信度（当……时）只作提示，永不计 fail。
+    - allowInformal 只改变提示的展示方式（高置信度 issue 的 warning / info 与说明文字），
+      不改变命中数、检查状态与得分。
+    """
     patterns: list[dict] = []
     total = 0
+    high_total = 0
+    low_total = 0
     for spec in EUROPEANIZED_PATTERNS:
         key = spec["key"]
         scanner = _EUROPEANIZED_SCANNERS[key]
+        low_confidence = key in EUROPEANIZED_LOW_CONFIDENCE_KEYS
         occurrences: list[dict] = []
         for p_idx, text in enumerate(paragraphs):
             for item in scanner(text):
@@ -1828,20 +1999,30 @@ def _build_europeanized(paragraphs: Sequence[str], allow_informal: bool) -> dict
                         "end": end,
                         "text": text[start:end],
                         "note": item["note"],
+                        "confidence": "low" if low_confidence else "high",
                     }
                 )
         occurrences.sort(key=lambda item: (item["paragraphIndex"], item["start"], item["end"]))
         count = len(occurrences)
+        high_count = 0 if low_confidence else count
+        low_count = count if low_confidence else 0
         total += count
+        high_total += high_count
+        low_total += low_count
         patterns.append(
             {
                 "key": key,
                 "label": spec["label"],
                 "description": spec["description"],
-                "status": "pass" if count == 0 else "warn",
+                "confidence": "low" if low_confidence else "high",
+                "status": "warn" if high_count else "pass",
                 "count": count,
+                "highCount": high_count,
+                "lowCount": low_count,
                 "occurrences": occurrences,
-                "suggestion": spec["suggestion"],
+                "suggestion": (
+                    EUROPEANIZED_LOW_CONFIDENCE_SUGGESTION if low_confidence else spec["suggestion"]
+                ),
             }
         )
     if total == 0:
@@ -1849,18 +2030,27 @@ def _build_europeanized(paragraphs: Sequence[str], allow_informal: bool) -> dict
     else:
         parts = [f"{pattern['label']} {pattern['count']}" for pattern in patterns if pattern["count"] > 0]
         detail = f"检出 {total} 处：{'、'.join(parts)}"
-        detail += "（已允许非正式表达：仅提示不计分）。" if allow_informal else "。"
-    if total == 0 or allow_informal:
-        status = "pass"
-    elif total >= 5:
-        status = "fail"
-    else:
-        status = "warn"
+        if low_total:
+            detail += f"；其中低置信度提示 {low_total} 处，仅提示、不计分"
+            if high_total == 0:
+                detail += "，本次校验按通过处理"
+        detail += "。"
+        if high_total >= 5:
+            detail += "高置信度命中 5 处及以上，本次校验记未通过。"
+        if allow_informal:
+            if high_total:
+                detail += "当前已允许非正式表达：高置信度问题降为提示展示，不改变校验结论与得分。"
+            else:
+                detail += "当前已允许非正式表达：风格提示仅作展示，不改变校验结论。"
+    status = "fail" if high_total >= 5 else ("warn" if high_total > 0 else "pass")
     return {
         "enabled": True,
-        "penalized": not allow_informal,
+        "penalized": high_total > 0,
+        "allowInformal": allow_informal,
         "status": status,
         "total": total,
+        "highTotal": high_total,
+        "lowTotal": low_total,
         "patterns": patterns,
         "detail": detail,
         "methodNote": EUROPEANIZED_METHOD_NOTE,
@@ -1869,11 +2059,12 @@ def _build_europeanized(paragraphs: Sequence[str], allow_informal: bool) -> dict
 
 _INFORMAL_ALLOWED_NOTE = (
     "已允许非正式表达：口语化、省略主语、语气词 / 口头禅与适度松散的结构不视为失范；"
-    "欧化句式仅作风格提示、不计分。对话要素、角色名标注、纯对话等硬性设置仍照常检查。"
+    "欧化句式仍按启发式规则提示（高置信度命中 1–4 处计提醒、≥5 处判未通过，低置信度仅提示）。"
+    "对话要素、角色名标注、纯对话等硬性设置仍照常检查。"
 )
 _INFORMAL_STRICT_NOTE = (
     "当前按正式书面语口径检查：口语化、省略主语、语气词 / 口头禅与松散结构会被纳入风格提醒；"
-    "若写轻小说 / 网文口语，可在工作台开启「允许非正式表达」，欧化句式将仅作风格提示、不计分。"
+    "若写轻小说 / 网文口语，可在工作台开启「允许非正式表达」，口语风格将只作提示、不计失范。"
 )
 _INFORMAL_SUGGESTIONS_ALLOWED: tuple[str, ...] = (
     "省略主语时，确保上句的主语可以明确追溯；场景或人物切换后第一次出现要写出名字。",
@@ -1882,7 +2073,7 @@ _INFORMAL_SUGGESTIONS_ALLOWED: tuple[str, ...] = (
     "语气词、省略号点到为止：一段内反复出现会削弱节奏，可在定稿时删去一半。",
 )
 _INFORMAL_SUGGESTIONS_STRICT: tuple[str, ...] = (
-    "当前按正式书面语口径：若这是轻小说 / 网文口语，可在工作台开启「允许非正式表达」，欧化句式将只作提示、不计分。",
+    "当前按正式书面语口径：若这是轻小说 / 网文口语，可在工作台开启「允许非正式表达」，口语风格将只作提示、不计失范。",
     "不开宽松口径时，尽量少用语气词、口头禅与省略号，把情绪落到动作、神态与具体台词上。",
     "长定语和“当……时”等书面套式可拆成短句；口语化内容改写后，仍要保证对话要素、角色名与纯对话设置通过。",
     "无论是否允许非正式表达，对话要素配比、角色名标注与纯对话等硬性设置都照常检查。",
@@ -1959,22 +2150,52 @@ def _build_informal(paragraphs: Sequence[str], allow_informal: bool) -> dict:
 # ---------------------------------------------------------------------------
 
 # 疑问：问号或疑问词；否定：常见否定字（启发式，仅对白口语语感分类，需人工复核）。
-_QUESTION_RE = re.compile(r"[?？]|吗|呢|是否|为何|怎么|难道|谁|哪里|什么|多少|么(?=[。！!…\s]?$)")
+# 4.1.0（ENG-05）：先看标点（?？/!！）与句末语气词，再做疑问词/否定词面判断，并先剔除
+# “什么也/谁也/怎么也/无论怎样/不错/别人/未来”等固定搭配，避免陈述句被误判。
+_QUESTION_RE = re.compile(
+    r"[?？]|是否|为何|怎么|难道|谁|哪里|哪儿|哪个|哪些|哪样|什么|多少|怎样|如何|"
+    r"(?:吗|呢|么)(?![\u4e00-\u9fff])"
+)
+_CONCESSIVE_CLAUSE_RE = re.compile(r"(?:无论|不论|不管|任凭)[^，。！？；,.!?;…]*")
+_FALSE_QUESTION_RE = re.compile(
+    r"什么[也都]|谁[也都]|哪[里儿]?[也都]|怎么[也都]|怎样[也都]|如何[也都]|多少[也都]"
+)
 _NEGATION_RE = re.compile(r"[不没别未莫勿无]")
+_FALSE_NEGATION_RE = re.compile(
+    r"不错|别人|别的|别处|别样|别致|别具|特别|分别|告别|类别|差别|个别|性别|级别|识别|区别|辨别|"
+    r"别离|别墅|别名|别称|别院|别馆|未来|未然|未央|未几|未卜|"
+    r"无论|不论|不管|无比|无数|无疑|无奈|无辜|无愧|无穷|无尽|无双|无际|无垠|无形|无声|无聊|无知|"
+    r"无能|无常|无赖|无妨|无关|无所谓|无意识|无忧无虑|无精打采|无动于衷|无可奈何|无所事事|"
+    r"无边|无时无刻|无独有偶|无微不至|无影无踪|无缘无故|无拘无束|无穷无尽|无休无止|无依无靠|"
+    r"无亲无故|无牵无挂|无缘|无影无形|无从|无需|无须|"
+    r"莫名|莫大|莫非|莫过于|没准|没错|没奈何"
+)
+
+
+def _is_question_speech(text: str) -> bool:
+    """疑问判断：先剔除让步/周遍性固定搭配，再看问号与疑问词。"""
+    cleaned = _CONCESSIVE_CLAUSE_RE.sub("", text)
+    cleaned = _FALSE_QUESTION_RE.sub("", cleaned)
+    return bool(_QUESTION_RE.search(cleaned))
+
+
+def _is_negation_speech(text: str) -> bool:
+    """否定判断：先剔除“不错/别人/未来/无论”等含否定字的固定词。"""
+    return bool(_NEGATION_RE.search(_FALSE_NEGATION_RE.sub("", text)))
 
 
 def _resolve_speech_act(attr_hits: Sequence[dict], content: str) -> tuple[str, str]:
-    """言语行为：归属区言语动词 → 标点/疑问词 → 默认肯定。"""
+    """言语行为：归属区言语动词 → 标点/句末语气词 → 疑问词 → 感叹 → 否定 → 默认肯定。"""
     for hit in sorted(attr_hits, key=lambda item: (item["start"], item["end"])):
         act = hit.get("speechAct")
         if act in VALID_SPEECH_ACTS:
             return act, "verb"
     text = content or ""
-    if _QUESTION_RE.search(text):
+    if _is_question_speech(text):
         return "疑问", "punctuation"
     if "!" in text or "！" in text:
         return "感叹", "punctuation"
-    if _NEGATION_RE.search(text):
+    if _is_negation_speech(text):
         return "否定", "punctuation"
     return "肯定", "default"
 
@@ -2307,22 +2528,43 @@ def _build_polarity_check(
                     unattributed += 1
                 continue
 
-            # ② 归属区（prefix + attr_suffix）→ 说话人，source=attribution。
+            # ② 归属区（prefix + 引号后归属小句）→ 按小句主语归属，
+            # source=attribution。主语是代词/未消解时（owner=None）不强行
+            # 归给最近的人名：非场景词记未归属，场景词进场景桶。
             owner: str | None = None
+            owner_zone = False
             for line in lines:
-                speaker = line.get("speaker")
-                if speaker not in per_char:
-                    continue
-                for a, b in line.get("_attributionSpans", ()):
+                for a, b, cowner in line.get("_clauseOwners", ()):
                     if hs < b and he > a:
-                        owner = speaker
+                        owner = cowner
+                        owner_zone = True
                         break
-                if owner is not None:
+                if owner_zone:
                     break
-            if owner is not None:
-                hit = dict(base_hit)
-                hit["source"] = "attribution"
-                per_char[owner].append(hit)
+            if not owner_zone:
+                # 兼容无 _clauseOwners 的旧数据结构：整段归属区归说话人。
+                for line in lines:
+                    speaker = line.get("speaker")
+                    if speaker not in per_char:
+                        continue
+                    for a, b in line.get("_attributionSpans", ()):
+                        if hs < b and he > a:
+                            owner = speaker
+                            owner_zone = True
+                            break
+                    if owner_zone:
+                        break
+            if owner_zone:
+                if owner in per_char:
+                    hit = dict(base_hit)
+                    hit["source"] = "attribution"
+                    per_char[owner].append(hit)
+                elif mark["category"] == "scene":
+                    hit = dict(base_hit)
+                    hit["source"] = "attribution"
+                    scene_para_hits.setdefault(p_idx, []).append(hit)
+                else:
+                    unattributed += 1
                 continue
 
             # ③ 旁白：scene 类不分给角色，进入场景桶；其余归段落内最近角色名。
@@ -2822,6 +3064,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
                     "patternKey": pattern_key,
                     "patternLabel": pattern_label,
                     "_attributionSpans": [(0, content_start)] if content_start > 0 else [],
+                    "_clauseOwners": [(0, content_start, colon["name"])] if content_start > 0 else [],
                     "_contentSpan": (content_start, len(text)),
                     "_hasSceneAttr": has_scene_attr,
                     "_excerpt": text,
@@ -2866,11 +3109,20 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
                 prefix = text[z0:q0]
                 suffix = text[q1 + 1 : z1]
                 speaker = _pick_speaker(prefix, suffix, names_tuple)
-                # 若 prefix 已锁定说话人，而 suffix 里出现的是*别的*角色名，这段 suffix
-                # 其实是下一句对白的归属（或旁白），不能算到当前这句头上。
-                attr_suffix = suffix
-                if speaker is not None and any(name != speaker for _, name in _find_occurrences(suffix, names_tuple)):
-                    attr_suffix = ""
+                # 引号后文字按小句主语拆分归属：只有主语确为说话人本人的前导
+                # 小句才算“他的”归属描写；别的角色小句（如“周予没有回头”）
+                # 不能算到当前说话人头上，改由 _clauseOwners 交给对应角色。
+                suf_clauses = _suffix_clause_owners(suffix, names_tuple)
+                if speaker is None:
+                    # 说话人未消解：保留归属文本供展示，但不当作任何角色的归属。
+                    attr_suffix = suffix
+                else:
+                    owned_end = 0
+                    for a, b, cowner, _cexplicit in suf_clauses:
+                        if cowner != speaker:
+                            break
+                        owned_end = b
+                    attr_suffix = suffix[:owned_end]
                 if speaker is None:
                     position = "none"
                 else:
@@ -2893,6 +3145,14 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
                     attribution_spans.append((z0, q0))
                 if attr_suffix:
                     attribution_spans.append((q1 + 1, q1 + 1 + len(attr_suffix)))
+                # 小句级归属：prefix 整段归说话人；引号后的每个小句按各自主语
+                # 归属（代词/无法消解的主语记 None），供极性词归属与规则判断。
+                clause_owners: list[tuple[int, int, str | None]] = []
+                if z0 < q0:
+                    clause_owners.append((z0, q0, speaker))
+                for a, b, cowner, _cexplicit in suf_clauses:
+                    if b > a:
+                        clause_owners.append((q1 + 1 + a, q1 + 1 + b, cowner))
                 para_dialogue.append(
                     {
                         "index": len(dialogue_lines) + len(para_dialogue),
@@ -2911,6 +3171,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
                         "patternKey": pattern_key,
                         "patternLabel": pattern_label,
                         "_attributionSpans": attribution_spans,
+                        "_clauseOwners": clause_owners,
                         "_contentSpan": (q0, q1 + 1),
                         "_hasSceneAttr": has_scene_attr,
                         "_excerpt": text[s0:s1].strip() or text,
@@ -3244,20 +3505,33 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             f"将部分「{item['word']}」替换为近义表达（如 {alternatives}），避免同一叙事词反复出现。",
         )
 
-    # C3：欧化句式（5 类启发式；允许非正式表达时仅作 info 提示、不计分）
+    # C3：欧化句式（4.1.0：高置信度 1–4 处 warn、≥5 处 fail；低置信度仅 info，不计 fail、不计分）
     for pattern in europeanized["patterns"]:
         if pattern["count"] <= 0:
             continue
         first = pattern["occurrences"][0]
+        low_count = int(pattern.get("lowCount", 0))
+        high_count = int(pattern.get("highCount", pattern["count"]))
         examples = "；".join(f"「{occ['text']}」" for occ in pattern["occurrences"][:2])
-        detail = (
-            f"{pattern['description']} 共检出 {pattern['count']} 处，例句：{examples}。"
-            + ("当前已允许非正式表达：仅作风格提示，不计分。" if allow_informal else "启发式规则，需结合语境人工复核。")
-        )
+        detail = f"{pattern['description']} 共检出 {pattern['count']} 处，例句：{examples}。"
+        if high_count <= 0:
+            detail += f"低置信度提示（{low_count} 处）：仅提示、不计分，请人工复核；自然的时间表达可保留。"
+            if allow_informal:
+                detail += "当前已允许非正式表达：风格提示仅作展示，不改变校验结论。"
+            severity = "info"
+            title = f"欧化风格提示（低置信度）：{pattern['label']}（{pattern['count']} 处）"
+        else:
+            detail += (
+                "当前已允许非正式表达：高置信度问题降为提示展示，不改变校验结论与得分。"
+                if allow_informal
+                else "启发式提醒：需结合语境人工复核；高置信度命中合计 1–4 处计提醒（warn）、≥5 处判未通过（fail）。"
+            )
+            severity = "info" if allow_informal else "warning"
+            title = f"欧化句式：{pattern['label']}（{pattern['count']} 处）"
         add_issue(
-            "info" if allow_informal else "warning",
+            severity,
             f"europeanized_{pattern['key']}",
-            f"欧化句式：{pattern['label']}（{pattern['count']} 处）",
+            title,
             detail,
             pattern["suggestion"],
             excerpt=first["text"],
@@ -3772,19 +4046,41 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
     title_for_report = norm["title"] or DEFAULT_TITLE
     dialogue_share = share_map["dialogue"]
     language_pass = sum(1 for check in enabled_language_checks if check["status"] == "pass")
+    language_warn = sum(1 for check in enabled_language_checks if check["status"] == "warn")
+    language_fail = sum(1 for check in enabled_language_checks if check["status"] == "fail")
     language_total = len(enabled_language_checks)
-    if errors:
-        tail = f"共发现 {len(errors)} 项未通过，请优先处理「{errors[0]['title']}」。"
-    elif warnings:
+    if language_total:
+        language_parts = [f"{language_pass} 项通过"]
+        if language_warn:
+            language_parts.append(f"{language_warn} 项提醒")
+        if language_fail:
+            language_parts.append(f"{language_fail} 项未通过")
+        language_text = f"语言校验 {language_total} 项中 " + "、".join(language_parts)
+    else:
+        language_text = "语言校验未启用"
+    # 口径统一（ENG-06）：“问题”指 issues（按严重级分错误/提醒/提示），“检查项”指
+    # shares / characters / ruleChecks / languageChecks 的 pass / warn / fail，“语言校验”是其中一类。
+    issue_error_count = len(errors)
+    issue_warning_count = len(warnings)
+    issue_info_count = sum(1 for item in issues if item.get("severity") == "info")
+    problem_parts: list[str] = []
+    if issue_error_count:
+        problem_parts.append(f"{issue_error_count} 项错误")
+    if issue_warning_count:
+        problem_parts.append(f"{issue_warning_count} 项提醒")
+    if issue_info_count:
+        problem_parts.append(f"{issue_info_count} 项提示")
+    problem_text = "、".join(problem_parts)
+    if issues:
+        priority_title = (errors or warnings or issues)[0]["title"]
         tail = (
-            f"对白占比 {dialogue_share['actual']}%（目标 {dialogue_share['target']}%），角色与规则整体到位，"
-            f"语言校验 {language_pass}/{language_total} 项通过，"
-            f"另有 {len(warnings)} 项提醒待打磨（如「{warnings[0]['title']}」）。"
+            f"共发现 {problem_text}（共 {len(issues)} 项问题）；{language_text}。"
+            f"请优先处理「{priority_title}」。"
         )
     else:
         tail = (
             f"对白占比 {dialogue_share['actual']}%（目标 {dialogue_share['target']}%），"
-            f"各项占比、角色、对白规则与语言校验（{language_pass}/{language_total}）均通过，可直接进入精修。"
+            f"各项占比、角色与对白规则均已通过；{language_text}。可直接进入精修。"
         )
     summary = f"《{title_for_report}》审校得分 {score} 分，评定为「{verdict_label}」。" + tail
 
@@ -3804,11 +4100,39 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             f"对白占比 {dialogue_share['actual']}%，与目标 {dialogue_share['target']}% {match_word}；"
             f"全文 {len(dialogue_lines)} 句对白，以对话推进情节，节奏明快。"
         )
-    if characters_out and all(c["status"] == "pass" for c in characters_out):
+    # strengths 只陈述有数据支持的正向结论（ENG-07）：
+    # - “说话人清晰”仅在 0 句未归属且 name_tag / attach_action / attach_adjective 全部 pass 时出现；
+    # - 有未归属或有规则提醒时，只给“多数已归属”的量化表述；
+    # - “规范归属 / 人物在场感强”同样只在全部对白达标时出现。
+    attribution_checks = [
+        check
+        for check in rule_checks
+        if isinstance(check, dict)
+        and check.get("key") in ("name_tag", "attach_action", "attach_adjective")
+    ]
+    attribution_all_pass = bool(attribution_checks) and all(
+        check.get("status") == "pass" for check in attribution_checks
+    )
+    speaker_unknown = sum(
+        1 for line in dialogue_lines if not str(line.get("speaker") or "").strip()
+    )
+    characters_all_pass = bool(characters_out) and all(
+        c["status"] == "pass" for c in characters_out
+    )
+    if characters_all_pass:
         detail = "、".join(f"{c['name']} {c['dialogueCount']} 句" for c in characters_out)
-        strengths.append(
-            f"角色 {'、'.join(c['name'] for c in characters_out)} 均出场并承担对白（{detail}），说话人清晰。"
-        )
+        names_text = "、".join(c["name"] for c in characters_out)
+        if dialogue_lines and speaker_unknown == 0 and attribution_all_pass:
+            strengths.append(
+                f"角色 {names_text} 均出场并承担对白（{detail}），{len(dialogue_lines)} 句对白说话人清晰。"
+            )
+        elif dialogue_lines:
+            known = len(dialogue_lines) - speaker_unknown
+            strengths.append(
+                f"角色 {names_text} 均出场并承担对白（{detail}）；"
+                f"{len(dialogue_lines)} 句对白中 {known} 句说话人已归属"
+                + (f"，{speaker_unknown} 句待补齐。" if speaker_unknown else "。")
+            )
     attach_all = 0
     if dialogue_lines:
         attach_all = sum(
@@ -3816,9 +4140,15 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             for line in dialogue_lines
             if name_ok(line) and line.get("attributionAction") and line.get("attributionAdjective")
         )
-        if attach_all > 0 and attach_all >= 0.6 * len(dialogue_lines):
+        if attach_all == len(dialogue_lines) and attribution_all_pass:
             strengths.append(
-                f"{len(dialogue_lines)} 句对白中 {attach_all} 句完成「角色名 + 动作 + 形容词」的规范归属，人物在场感强。"
+                f"{len(dialogue_lines)} 句对白全部完成「角色名 + 动作 + 形容词」的规范归属，人物在场感强。"
+            )
+        elif attach_all > 0 and attach_all >= 0.6 * len(dialogue_lines):
+            attach_ratio = round(attach_all * 100 / len(dialogue_lines))
+            strengths.append(
+                f"{len(dialogue_lines)} 句对白中 {attach_all} 句（{attach_ratio}%）同时具备「角色名 + 动作 + 形容词」归属，"
+                f"多数对白已具名。"
             )
     top_words: list[str] = []
     for category in CATEGORY_KEYS:
@@ -3841,7 +4171,7 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             f"语言面貌稳定：7 库词频分布、用词复用、欧化句式、角色与场景倾向、句式多样性共 {language_total} 项校验全部通过。"
         )
     if len(strengths) < 4 and top_words:
-        strengths.append(f"高频叙事词：{'、'.join(top_words[:4])}，用词贴合人物与场景。")
+        strengths.append(f"高频叙事词：{'、'.join(top_words[:4])}（各库命中次数最高）。")
     if len(strengths) < 2:
         strengths.append(f"全文 {total_chars} 字、{len(paragraphs)} 段，结构完整，具备可审校的叙事体量。")
     if len(strengths) < 2:
@@ -3868,9 +4198,12 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
     suggestions = suggestions[:5]
 
     # ---- 报告主体 -------------------------------------------------------------
+    created = created_at or _now_iso()
     report: dict[str, Any] = {
         "id": report_id or f"rep_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}",
-        "createdAt": created_at or _now_iso(),
+        "createdAt": created,
+        "engineVersion": ENGINE_VERSION,
+        "generatedAt": created,
         "projectTitle": title_for_report,
         "chapterLabel": norm["chapterLabel"],
         "articleSnapshot": article,
@@ -3946,6 +4279,18 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
     out.append("请以复审编辑的身份逐条核对报告中的问题，并给出克制、可执行的修改建议或改写稿。")
     out.append("硬性要求：不得编造原文没有的人物、情节、设定与时间线；不得改变叙述人称；只针对确有依据的问题动笔。")
     out.append("")
+    out.append("## 报告元信息")
+    meta_block = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+    prompt_engine_version = str(
+        r.get("engineVersion") or meta_block.get("version") or ENGINE_VERSION
+    )
+    prompt_generated_at = str(r.get("generatedAt") or r.get("createdAt") or "未知")
+    out.append(f"- 得分（score）：{r.get('score', 0)} / 100")
+    out.append(f"- 判定（verdict）：{r.get('verdictLabel', '')}（verdict: {r.get('verdict', '')}）")
+    out.append(f"- 总评（summary）：{r.get('summary', '')}")
+    out.append(f"- 引擎版本（engineVersion）：{prompt_engine_version}")
+    out.append(f"- 生成时间（generatedAt）：{prompt_generated_at}")
+    out.append("")
     out.append("## 一、作品信息")
     out.append(f"- 标题：《{title}》")
     if chapter:
@@ -3991,7 +4336,12 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
     )
     out.append(
         "  - 欧化句式：五类启发式提醒（长定语 / “的”字链 / “当……时” / 空壳动词 / “……之一”）；"
-        + ("已允许非正式表达，仅作风格提示、不计分" if informal.get("enabled") else "按正式书面语口径，计入语言校验")
+        "高置信度命中 1–4 处记提醒（warn）、≥5 处记未通过（fail），低置信度（“当……时”）仅 info、不计分；"
+        + (
+            "已允许非正式表达：高置信度问题降为 info 提示，不改变语言校验结论与得分"
+            if informal.get("enabled")
+            else "未允许非正式表达：高置信度命中 1–4 处计 warning 提醒、≥5 处判 fail（未通过）"
+        )
     )
     out.append(
         "  - 非正式表达："
@@ -4056,7 +4406,7 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
     )
     cat_hits = stats.get("categoryHits") if isinstance(stats.get("categoryHits"), dict) else {}
     out.append(
-        f"- 词库命中（7 库 / 8 词性：{'、'.join(VALID_WORD_CLASSES)}）："
+        f"- 词库命中（7 库 / 7 词性：{'、'.join(BUILTIN_WORD_CLASS_LABELS)}）："
         + "、".join(f"{CATEGORY_LABELS[c]} {cat_hits.get(c, 0)}" for c in CATEGORY_KEYS)
     )
     sentiment = stats.get("sentiment") if isinstance(stats.get("sentiment"), dict) else {}
@@ -4301,7 +4651,7 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
     else:
         out.append("无。各项检查均已通过，请重点复核是否仍有可润色的表达。")
     out.append("")
-    out.append("## 五、词库命中参考（7 库 / 8 词性；词 × 次数）")
+    out.append("## 五、词库命中参考（7 库 / 7 词性；词 × 次数）")
     for tag in tags:
         if not isinstance(tag, dict):
             continue
@@ -4447,11 +4797,27 @@ def build_markdown(report: Any) -> str:
     lines.append(f"| 段落 | {r.get('paragraphCount', 0)} 段 |")
     lines.append(f"| 对白 | {stats.get('dialogueCount', 0)} 句 / {stats.get('dialogueChars', 0)} 字 |")
     lines.append(f"| 非对白 | {stats.get('nonDialogueChars', 0)} 字 |")
-    lines.append(f"| 通过 / 提醒 / 未通过 | {stats.get('pass', 0)} / {stats.get('warn', 0)} / {stats.get('fail', 0)} |")
+    lines.append(
+        f"| 检查项（通过 / 提醒 / 未通过） | {stats.get('pass', 0)} / {stats.get('warn', 0)} / {stats.get('fail', 0)} |"
+    )
+    issue_errors = [i for i in issues if isinstance(i, dict) and i.get("severity") == "error"]
+    issue_warnings = [i for i in issues if isinstance(i, dict) and i.get("severity") == "warning"]
+    issue_infos = [i for i in issues if isinstance(i, dict) and i.get("severity") == "info"]
+    issue_cell = f"{len(issue_errors)} 项错误 / {len(issue_warnings)} 项提醒"
+    if issue_infos:
+        issue_cell += f" / {len(issue_infos)} 项提示"
+    lines.append(f"| 问题清单（共 {len(issues)} 项） | {issue_cell} |")
     enabled_lang = [c for c in language_checks if isinstance(c, dict) and c.get("enabled", True)]
     lang_pass = sum(1 for c in enabled_lang if c.get("status") == "pass")
+    lang_warn = sum(1 for c in enabled_lang if c.get("status") == "warn")
+    lang_fail = sum(1 for c in enabled_lang if c.get("status") == "fail")
     if enabled_lang:
-        lines.append(f"| 语言校验 | {lang_pass}/{len(enabled_lang)} 项通过 |")
+        lang_cell = f"{lang_pass}/{len(enabled_lang)} 项通过"
+        if lang_warn:
+            lang_cell += f"、{lang_warn} 项提醒"
+        if lang_fail:
+            lang_cell += f"、{lang_fail} 项未通过"
+        lines.append(f"| 语言校验 | {lang_cell} |")
     sentiment = stats.get("sentiment") if isinstance(stats.get("sentiment"), dict) else {}
     lines.append(
         f"| 词库命中 | {stats.get('totalHits', 0)} 处（7 库；带极性 {stats.get('polarityHits', 0)} 处） |"
@@ -4910,8 +5276,8 @@ def build_markdown(report: Any) -> str:
     lines.append("## 十二、词库标签与极性")
     lines.append("")
     lines.append(
-        "> 词库按 7 类组织（情感、动作、神态表情、心理状态、外貌描写、场景、比喻意象），词性覆盖 8 类"
-        "（动词、形容词、副词、名词、量词、代词、介词/方位词、拟声词）。带极性 4 库（动作 / 神态表情 / 外貌描写 / 场景）"
+        "> 词库按 7 类组织（情感、动作、神态表情、心理状态、外貌描写、场景、比喻意象），词性覆盖 7 类"
+        "（形容词、动词、名词、副词、量词、介词·方位词、拟声词；v4.1 清退场景代词后「代词」0 条）。带极性 4 库（动作 / 神态表情 / 外貌描写 / 场景）"
         "标 5 级极性；情感 / 心理状态 / 比喻意象为类目定性，不标极性（null）。"
     )
     lines.append("")

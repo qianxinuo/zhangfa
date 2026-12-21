@@ -20,7 +20,7 @@ import type {
 
 export type AppView = 'workbench' | 'report' | 'lexicon' | 'history';
 export type ToastTone = 'default' | 'success' | 'error';
-export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+export type SaveState = 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
 
 export interface ToastOptions {
   tone?: ToastTone;
@@ -115,6 +115,13 @@ function errorMessage(error: unknown): string {
   return '出了点意外，请稍后再试。';
 }
 
+function isRevisionConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409;
+}
+
+/** 自动保存的旧快照已被服务器返回的新 project 取代；只丢弃，不报错、不再写盘。 */
+const SUPERSEDED_SAVE = Symbol('superseded-save');
+
 function readStorage(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
@@ -156,6 +163,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const readyRef = useRef(ready);
   const toastSeq = useRef(0);
   const timers = useRef<number[]>([]);
+  // 乐观并发：revision 只由 bootstrap 或成功的变更响应推进；冲突后不自动追平，
+  // 由用户明确重新载入，避免静默覆盖另一窗口已保存的内容。
+  const revisionRef = useRef(0);
+  const syncedProjectRef = useRef<Project | null>(null);
+  const mutationTailRef = useRef<Promise<unknown>>(Promise.resolve());
+  const conflictRef = useRef(false);
+  const conflictToastShownRef = useRef(false);
+  const conflictToastIdRef = useRef<number | null>(null);
+  // 每次由服务器安装 project（reload / 载入示例 / 审校返回）时递增；
+  // 排队的旧自动保存若发现 epoch 已变，就必须放弃，不能把刚载入的示例或审校结果覆盖回旧稿。
+  const projectEpochRef = useRef(0);
 
   projectRef.current = project;
   lexiconRef.current = lexicon;
@@ -225,7 +243,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLoadError(null);
     setReady(false);
     try {
+      // 先让已在途的写请求落定，再读取最新版本；重新载入本身就是冲突后的明确恢复动作。
+      await mutationTailRef.current.catch(() => undefined);
       const data = await api.bootstrap();
+      if (conflictToastIdRef.current !== null) {
+        dismissToast(conflictToastIdRef.current);
+        conflictToastIdRef.current = null;
+      }
+      revisionRef.current = data.revision;
+      conflictRef.current = false;
+      conflictToastShownRef.current = false;
+      projectEpochRef.current += 1;
+      syncedProjectRef.current = data.project;
+      setSaveState('idle');
       projectRef.current = data.project;
       lexiconRef.current = data.lexicon;
       reportsRef.current = data.reports;
@@ -260,7 +290,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [dismissToast]);
+
+  /** 收到 409 时只提示一次并锁住后续写请求；由用户点击“重新载入”明确恢复，绝不静默重放。 */
+  const noteConflict = useCallback((error: unknown): boolean => {
+    if (!isRevisionConflict(error)) return false;
+    conflictRef.current = true;
+    setSaveState('conflict');
+    if (!conflictToastShownRef.current) {
+      conflictToastShownRef.current = true;
+      conflictToastIdRef.current = toast('保存冲突：另一个窗口或标签页已修改数据。请重新载入后再编辑，以免覆盖对方的修改。', {
+        tone: 'error',
+        action: { label: '重新载入', onClick: () => { void reload(); } },
+        duration: 9000,
+      });
+    }
+    return true;
+  }, [reload, toast]);
+
+  /**
+   * 所有写请求共用一条串行队列：后一个请求必须等前一个响应带回新 revision 再发，
+   * 避免自动保存、审校、词库修改或删除并发时用旧版本互相撞车。
+   */
+  const enqueueMutation = useCallback(
+    <T extends { revision: number }>(operation: (revision: number) => Promise<T>): Promise<T> => {
+      const task = mutationTailRef.current.then(async () => {
+        if (conflictRef.current) {
+          throw new ApiError('本地内容已过期，请先重新载入。', 409, { code: 'revision_conflict' });
+        }
+        try {
+          const result = await operation(revisionRef.current);
+          revisionRef.current = result.revision;
+          return result;
+        } catch (error) {
+          noteConflict(error);
+          throw error;
+        }
+      });
+      mutationTailRef.current = task.then(() => undefined, () => undefined);
+      return task;
+    },
+    [noteConflict],
+  );
 
   useEffect(() => {
     void reload();
@@ -283,32 +354,47 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Debounced autosave. `ready` guards the bootstrap pass; every subsequent edit is saved.
+  // Debounced autosave. Only project objects that differ from the last server-confirmed
+  // snapshot are sent: loading/reloading must not bump the revision and make other tabs stale.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || conflictRef.current) return;
+    if (project === syncedProjectRef.current) return;
     setSaveState('saving');
     const snapshot = project;
-    const timer = window.setTimeout(async () => {
-      try {
-        await api.saveProject(snapshot);
-        if (projectRef.current === snapshot) {
-          setSaveState('saved');
-        }
-      } catch {
-        setSaveState('error');
-      }
+    const epoch = projectEpochRef.current;
+    const timer = window.setTimeout(() => {
+      void enqueueMutation((revision) => {
+        if (epoch !== projectEpochRef.current) return Promise.reject(SUPERSEDED_SAVE);
+        return api.saveProject(snapshot, revision);
+      })
+        .then(() => {
+          if (epoch !== projectEpochRef.current) return;
+          syncedProjectRef.current = snapshot;
+          if (projectRef.current === snapshot) {
+            setSaveState('saved');
+          } else {
+            // 下一次防抖保存会携带队列推进后的 revision；这里继续保持“保存中”。
+            setSaveState('saving');
+          }
+        })
+        .catch((error) => {
+          if (error === SUPERSEDED_SAVE || epoch !== projectEpochRef.current) return;
+          setSaveState(isRevisionConflict(error) || conflictRef.current ? 'conflict' : 'error');
+        });
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [project, ready]);
+  }, [project, ready, enqueueMutation]);
 
   // Best-effort flush when the window closes before the debounce has fired.
   useEffect(() => {
     const flush = () => {
-      if (!readyRef.current) return;
+      if (!readyRef.current || conflictRef.current) return;
+      // 没有未保存编辑就不要占用 revision：否则同一个 pagehide 里待提交的删除会拿到 409。
+      if (projectRef.current === syncedProjectRef.current) return;
       try {
         void fetch('/api/project', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'If-Match': `"${revisionRef.current}"` },
           body: JSON.stringify(projectRef.current),
           keepalive: true,
         });
@@ -327,29 +413,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const previous = lexiconRef.current;
     setLexicon(entries);
     try {
-      const saved = await api.saveLexicon(entries);
-      lexiconRef.current = saved;
-      setLexicon(saved);
+      const result = await enqueueMutation((revision) => api.saveLexicon(entries, revision));
+      lexiconRef.current = result.lexicon;
+      setLexicon(result.lexicon);
       if (successMessage) toast(successMessage, { tone: 'success' });
       return true;
     } catch (error) {
+      lexiconRef.current = previous;
       setLexicon(previous);
-      toast(errorMessage(error), { tone: 'error' });
+      if (!isRevisionConflict(error)) toast(errorMessage(error), { tone: 'error' });
       return false;
     }
-  }, [toast]);
+  }, [enqueueMutation, toast]);
 
   const resetLexicon = useCallback(async (): Promise<boolean> => {
     try {
-      const next = await api.resetLexicon();
-      setLexicon(next);
+      const result = await enqueueMutation((revision) => api.resetLexicon(revision));
+      lexiconRef.current = result.lexicon;
+      setLexicon(result.lexicon);
       toast('已恢复内置词库，自定义改动已清除。', { tone: 'success' });
       return true;
     } catch (error) {
-      toast(errorMessage(error), { tone: 'error' });
+      if (!isRevisionConflict(error)) toast(errorMessage(error), { tone: 'error' });
       return false;
     }
-  }, [toast]);
+  }, [enqueueMutation, toast]);
 
   const refreshReports = useCallback(async (): Promise<void> => {
     try {
@@ -383,7 +471,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       };
       try {
-        const result = await api.deleteReports(unique, options);
+        const result = await enqueueMutation((revision) => api.deleteReports(unique, revision, options));
         const next = result.reports;
         syncReports(next);
         return { ok: true, deleted: result.deleted, reports: next };
@@ -402,7 +490,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ok: false, deleted: 0, error: errorMessage(error) };
       }
     },
-    [],
+    [enqueueMutation],
   );
 
   /** 旧接口保留：内部走批量接口，返回 true/false 并自行 toast 错误。 */
@@ -422,22 +510,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const loadDemo = useCallback(async (): Promise<Project | null> => {
     try {
-      const demo = await api.loadDemo();
+      const result = await enqueueMutation((revision) => api.loadDemo(revision));
+      const demo = result.project;
+      projectEpochRef.current += 1;
+      syncedProjectRef.current = demo;
       projectRef.current = demo;
       setProject(demo);
       setView('workbench');
       toast('已载入示例文章《雾港来信》，可以直接开始审校。', { tone: 'success' });
       return demo;
     } catch (error) {
-      toast(errorMessage(error), { tone: 'error' });
+      if (!isRevisionConflict(error)) toast(errorMessage(error), { tone: 'error' });
       return null;
     }
-  }, [toast]);
+  }, [enqueueMutation, toast]);
 
   const runCheck = useCallback(async (override?: Project): Promise<Report> => {
     const target = override ?? projectRef.current;
     try {
-      const result = await api.check(target);
+      const result = await enqueueMutation((revision) => api.check(target, revision));
+      projectEpochRef.current += 1;
+      syncedProjectRef.current = result.project;
       projectRef.current = result.project;
       setProject(result.project);
       reportsRef.current = result.reports;
@@ -452,7 +545,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       throw new Error(errorMessage(error));
     }
-  }, [toast]);
+  }, [enqueueMutation, toast]);
 
   const value = useMemo<AppContextValue>(() => ({
     view,

@@ -4,7 +4,7 @@
 演示数据 / 历史（含 30 条上限、单删与批量删除）/ 导出 Markdown、JSON / 静态资源与 SPA 回退 /
 路径穿越 / 非法输入 / 404、405 / 持久化重启 / 原子写 / 损坏 state 备份重建 / 并发写 /
 v2（词性占比 / 用词复用 / 允许非正式表达）：默认值补齐、归一、422 严格校验、旧报告兼容 /
-v3（7 库 5 级极性 8 词性词库严格校验、角色与场景倾向要求、句式多样性、v1 393 / v2 969
+v3（7 库 5 级极性 8 类词性（内置 7 类）词库严格校验、角色与场景倾向要求、句式多样性、v1 393 / v2 969
 旧词库迁移、旧报告兼容、POST /api/reports/bulk-delete）/ v4（逐角色倾向开关与目标、v3→v4 项目/词库迁移、3/3 夹紧、旧 payload 缺省补齐、/api/check 贯通）。
 
 运行（在项目根目录）::
@@ -25,6 +25,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 import zlib
@@ -322,6 +323,11 @@ class ServerTestCase(unittest.TestCase):
         (self.web_dir / "favicon.svg").write_text(FAVICON_SVG, encoding="utf-8")
         (self.tmp / "secret.txt").write_text("TOP-SECRET-DO-NOT-LEAK", encoding="utf-8")
         self._servers: list[tuple[object, threading.Thread]] = []
+        # DATA-02：If-Match / revision 自动跟踪。旧测试发送写请求时由 helper 自动带上当前
+        # revision，并在并发 409 时用响应里的当前 revision 有限次重试（保持旧测试“并发写都成功”
+        # 的意图）；需要显式测试 If-Match 语义的用例传 headers={"If-Match": ...} 或 auto_revision=False。
+        self._rev: int | None = None
+        self._auto_revision = True
         self.start_server()
 
     def tearDown(self) -> None:
@@ -351,28 +357,96 @@ class ServerTestCase(unittest.TestCase):
         self.server = server
         self.port = port
         self.base = f"http://127.0.0.1:{port}"
+        self._rev = None  # 新服务器可能指向另一数据目录；首次写请求时从 bootstrap 惰性同步
         return server, port
 
     # -- HTTP 辅助 ----------------------------------------------------------
 
-    def http(self, method, path, body=None, *, raw=None, headers=None, port=None):
+    def _sync_revision(self, port=None) -> int:
+        """从 bootstrap 读取当前 revision（自动补齐 If-Match 前的惰性同步）。"""
         conn = http.client.HTTPConnection("127.0.0.1", port or self.port, timeout=60)
-        hdrs = dict(headers or {})
-        data = raw
-        if body is not None:
-            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-            hdrs.setdefault("Content-Type", "application/json; charset=utf-8")
         try:
-            conn.request(method, path, body=data, headers=hdrs)
+            conn.request("GET", "/api/bootstrap")
             resp = conn.getresponse()
             payload = resp.read()
-            return resp.status, {k.lower(): v for k, v in resp.getheaders()}, payload
+            data = json.loads(payload.decode("utf-8"))
         finally:
             conn.close()
+        rev = data.get("revision")
+        if not isinstance(rev, int) or isinstance(rev, bool):
+            raise AssertionError(f"/api/bootstrap 未返回整数 revision：{data.get('revision')!r}")
+        self._rev = rev
+        return rev
 
-    def call(self, method, path, body=None, *, raw=None, headers=None, expect=200, port=None):
+    def http(self, method, path, body=None, *, raw=None, headers=None, port=None, auto_revision=None):
+        """发原始 HTTP 请求。
+
+        auto_revision（默认 self._auto_revision）为 True 时：对 /api/* 的写方法自动补
+        ``If-Match: <当前 revision>``（若调用方未显式提供），并在 409 revision_conflict 时
+        用响应里的当前 revision 重试（最多 6 次）。显式 If-Match 或 auto_revision=False 时
+        完全按调用方给的头发送、不做重试。
+        """
+        auto = self._auto_revision if auto_revision is None else auto_revision
+        attempts = 20 if auto else 1
+        target_port = port or self.port
+        result = None
+        next_rev: int | None = None
+        for attempt in range(attempts):
+            hdrs = dict(headers or {})
+            data = raw
+            if body is not None:
+                data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                hdrs.setdefault("Content-Type", "application/json; charset=utf-8")
+            auto_added = False
+            if (
+                auto
+                and method.upper() in ("POST", "PUT", "DELETE", "PATCH")
+                and path.startswith("/api/")
+                and not any(k.lower() == "if-match" for k in hdrs)
+            ):
+                if next_rev is None:
+                    if self._rev is None:
+                        self._sync_revision(target_port)
+                    next_rev = self._rev
+                hdrs["If-Match"] = str(next_rev)
+                auto_added = True
+            conn = http.client.HTTPConnection("127.0.0.1", target_port, timeout=60)
+            try:
+                conn.request(method, path, body=data, headers=hdrs)
+                resp = conn.getresponse()
+                payload = resp.read()
+                result = (resp.status, {k.lower(): v for k, v in resp.getheaders()}, payload)
+            finally:
+                conn.close()
+            decoded = None
+            if result[2].strip():
+                try:
+                    decoded = json.loads(result[2].decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    decoded = None
+            if isinstance(decoded, dict):
+                rev = decoded.get("revision")
+                if isinstance(rev, int) and not isinstance(rev, bool):
+                    self._rev = rev
+                    if auto_added:
+                        next_rev = rev
+                if (
+                    auto_added
+                    and result[0] == 409
+                    and attempt + 1 < attempts
+                    and decoded.get("code") == "revision_conflict"
+                ):
+                    time.sleep(0.003 + 0.002 * attempt)
+                    continue
+            return result
+        assert result is not None
+        return result
+
+    def call(self, method, path, body=None, *, raw=None, headers=None, expect=200, port=None, auto_revision=None):
         """发请求并断言状态码；返回 (解析后的 JSON, 小写响应头)。"""
-        status, hdrs, payload = self.http(method, path, body=body, raw=raw, headers=headers, port=port)
+        status, hdrs, payload = self.http(
+            method, path, body=body, raw=raw, headers=headers, port=port, auto_revision=auto_revision
+        )
         if expect is not None:
             self.assertEqual(
                 status,
@@ -388,9 +462,11 @@ class ServerTestCase(unittest.TestCase):
         return data, hdrs
 
     def expect_error(
-        self, method, path, body=None, *, expect=400, raw=None, contains=None, headers=None
+        self, method, path, body=None, *, expect=400, raw=None, contains=None, headers=None, auto_revision=None
     ):
-        data, _hdrs = self.call(method, path, body, raw=raw, expect=expect, headers=headers)
+        data, _hdrs = self.call(
+            method, path, body, raw=raw, expect=expect, headers=headers, auto_revision=auto_revision
+        )
         self.assertIsInstance(data, dict, f"{method} {path} 的错误响应应为 JSON 对象")
         message = data.get("error")
         self.assertIsInstance(message, str, "错误响应必须带 error 字符串")
@@ -424,33 +500,64 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(data["name"], APP_NAME)
         self.assertEqual(data["version"], APP_VERSION)
         self.assertEqual(hdrs.get("content-type"), "application/json; charset=utf-8")
-        self.assertEqual(hdrs.get("access-control-allow-origin"), "*")
+        # SEC-01：默认拒绝跨源，无 Origin 的非浏览器调用不再返回通配 CORS 头。
+        self.assertNotIn("access-control-allow-origin", hdrs)
+        self.assertNotIn("access-control-allow-methods", hdrs)
         self.assertEqual(hdrs.get("cache-control"), "no-store")
         self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+        # 同源 Origin（与 Host 一致）→ 回显确切 Origin，并带 Vary: Origin
+        same_origin = f"http://127.0.0.1:{self.port}"
+        _data, cors_hdrs = self.call("GET", "/api/health", headers={"Origin": same_origin})
+        self.assertEqual(cors_hdrs.get("access-control-allow-origin"), same_origin)
+        self.assertEqual(cors_hdrs.get("vary"), "Origin")
+        self.assertIn("If-Match", cors_hdrs.get("access-control-allow-headers", ""))
         # 结尾斜杠归一化
         data2, _ = self.call("GET", "/api/health/")
         self.assertEqual(data2["ok"], True)
 
     def test_cors_preflight(self):
+        # 同源预检（Origin == http://<Host>）→ 204，回显确切 Origin（不再是 *）
+        same_origin = f"http://127.0.0.1:{self.port}"
         status, hdrs, payload = self.http(
             "OPTIONS",
             "/api/check",
             headers={
-                "Origin": "http://127.0.0.1:5173",
+                "Origin": same_origin,
                 "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": "content-type",
             },
         )
         self.assertEqual(status, 204)
         self.assertEqual(payload, b"")
-        self.assertEqual(hdrs.get("access-control-allow-origin"), "*")
+        self.assertEqual(hdrs.get("access-control-allow-origin"), same_origin)
+        self.assertEqual(hdrs.get("vary"), "Origin")
         methods = hdrs.get("access-control-allow-methods", "")
         for method in ("GET", "POST", "PUT", "DELETE", "OPTIONS"):
             self.assertIn(method, methods)
-        self.assertIn("Content-Type", hdrs.get("access-control-allow-headers", ""))
-        # 未知路径的 OPTIONS 也应正常 204（Vite 预检不挑路径）
+        allow_headers = hdrs.get("access-control-allow-headers", "")
+        self.assertIn("Content-Type", allow_headers)
+        self.assertIn("If-Match", allow_headers, "预检必须允许 DATA-02 的 If-Match 头")
+        # 无 Origin 的非浏览器 OPTIONS：204 但不带 CORS 允许头；未知路径同样处理
         status2, _, _ = self.http("OPTIONS", "/api/whatever")
         self.assertEqual(status2, 204)
+        status2b, hdrs2b, _ = self.http("OPTIONS", "/api/check")
+        self.assertEqual(status2b, 204)
+        self.assertNotIn("access-control-allow-origin", hdrs2b)
+        # SEC-01 默认拒绝跨源：其他来源的预检 → 403 中文 JSON，且不返回任何 CORS 允许头
+        status3, hdrs3, payload3 = self.http(
+            "OPTIONS",
+            "/api/check",
+            headers={
+                "Origin": "http://127.0.0.1:5173",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        self.assertEqual(status3, 403)
+        self.assertNotIn("access-control-allow-origin", hdrs3)
+        self.assertNotIn("access-control-allow-methods", hdrs3)
+        err = json.loads(payload3.decode("utf-8"))
+        self.assertEqual(err.get("code"), "cross_origin_forbidden")
+        self.assertTrue(has_cjk(err["error"]))
 
     # ======================================================================
     # 2. 首次 seed / bootstrap
@@ -459,7 +566,9 @@ class ServerTestCase(unittest.TestCase):
     def test_bootstrap_seeded_from_samples(self):
         data, hdrs = self.call("GET", "/api/bootstrap")
         self.assertEqual(hdrs.get("cache-control"), "no-store")
-        self.assertEqual(set(data.keys()), {"project", "lexicon", "reports", "meta"})
+        self.assertEqual(set(data.keys()), {"project", "lexicon", "reports", "meta", "revision"})
+        self.assertEqual(data["revision"], 0, "全新数据的 revision 从 0 开始")
+        self.assertEqual(hdrs.get("etag"), '"0"', "bootstrap 同时给 ETag: \"<revision>\"")
         project = data["project"]
         lexicon = data["lexicon"]
         self.assertEqual(data["reports"], [])
@@ -491,7 +600,7 @@ class ServerTestCase(unittest.TestCase):
             project["sentenceDiversity"], {"enabled": True, "windowSize": 5, "maxRepeat": 2}
         )
         # v3 内置词库：7 库、5 级极性、>= 1600 条，已去重、全部 builtin 且通过严格校验
-        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.0.0")
+        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.1.0")
         self.assertEqual(MAX_LEXICON_ENTRIES, 5000)
         self.assertGreaterEqual(len(lexicon), 1600)
         self.assertEqual(len(lexicon), len(samples.default_lexicon()))
@@ -841,8 +950,16 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual([r["id"] for r in second["reports"]], [second_id, first_id])
 
         # 删除最新一条
-        deleted, _ = self.call("DELETE", f"/api/reports/{second_id}")
-        self.assertEqual(deleted, {"ok": True, "reports": [r for r in listed["reports"] if r["id"] == first_id]})
+        deleted, deleted_hdrs = self.call("DELETE", f"/api/reports/{second_id}")
+        self.assertEqual(
+            deleted,
+            {
+                "ok": True,
+                "reports": [r for r in listed["reports"] if r["id"] == first_id],
+                "revision": 3,
+            },
+        )
+        self.assertEqual(deleted_hdrs.get("etag"), '"3"')
         self.expect_error("GET", f"/api/reports/{second_id}", expect=404, contains="未找到")
         self.expect_error("DELETE", f"/api/reports/{second_id}", expect=404, contains="未找到")
         self.expect_error("GET", "/api/reports/rep_does_not_exist", expect=404)
@@ -896,7 +1013,7 @@ class ServerTestCase(unittest.TestCase):
         default_ids = [e["id"] for e in default_lex]
         default_pairs = [(e["word"], e["category"]) for e in default_lex]
 
-        # v3：7 库 / 5 级极性 / 8 词性 / 新标签字段全覆盖
+        # v3：7 库 / 5 级极性 / 8 类词性（内置 7 类）/ 新标签字段全覆盖
         custom = [
             make_lex_entry("攥紧", "action", polarity="neutral", bodyPart="手臂手部"),
             make_lex_entry("暴雨", "scene", polarity="weak_negative", sceneKind="天象气候", note="  测试备注  "),
@@ -1238,7 +1355,8 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(hdrs.get("content-type"), "text/html; charset=utf-8")
         self.assertEqual(hdrs.get("cache-control"), "no-store")
         self.assertEqual(body, index_bytes)
-        self.assertEqual(hdrs.get("access-control-allow-origin"), "*")
+        # SEC-01：静态资源不返回通配 CORS 头；跨源站点无法读取
+        self.assertNotIn("access-control-allow-origin", hdrs)
 
         status, hdrs, body = self.http("GET", "/assets/app.js")
         self.assertEqual(status, 200)
@@ -1357,7 +1475,7 @@ class ServerTestCase(unittest.TestCase):
                 data, hdrs = self.call(method, path, expect=expected)
                 self.assertIn("error", data)
                 self.assertTrue(has_cjk(data["error"]))
-                self.assertEqual(hdrs.get("access-control-allow-origin"), "*")
+                self.assertNotIn("access-control-allow-origin", hdrs)
                 if expected == 405:
                     self.assertTrue(hdrs.get("allow"), "405 应带 Allow 响应头")
         # 405 的 Allow 应列出真正支持的方法
@@ -1378,6 +1496,7 @@ class ServerTestCase(unittest.TestCase):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
         try:
             conn.putrequest("POST", "/api/check")
+            conn.putheader("If-Match", str(self._rev))
             conn.putheader("Content-Length", "abc")
             conn.putheader("Content-Type", "application/json")
             conn.endheaders()
@@ -1391,6 +1510,7 @@ class ServerTestCase(unittest.TestCase):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
         try:
             conn.putrequest("POST", "/api/check")
+            conn.putheader("If-Match", str(self._rev))
             conn.putheader("Content-Length", str(9 * 1024 * 1024))
             conn.putheader("Content-Type", "application/json")
             conn.endheaders()
@@ -1444,9 +1564,10 @@ class ServerTestCase(unittest.TestCase):
         parsed = json.loads(raw)
         self.assertEqual(
             set(parsed.keys()),
-            {"version", "lexiconSeedVersion", "project", "lexicon", "reports"},
+            {"version", "lexiconSeedVersion", "project", "lexicon", "reports", "revision"},
         )
         self.assertEqual(parsed["version"], 1)
+        self.assertEqual(parsed["revision"], 2, "PUT project(+1) 与 POST check(+1) 各让 revision 加一")
         leftovers = list(self.data_dir.glob("state.json.*.tmp")) + list(self.data_dir.glob("*.tmp"))
         self.assertEqual(leftovers, [], f"原子写完成后不应残留临时文件：{leftovers}")
         # 新实例读取成功 → 落盘一定完整
@@ -2039,7 +2160,11 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(off_count["limit"], 10)
         self.assertEqual(off_count["status"], "pass")
         self.assertEqual(off_count["overCount"], 0)
-        self.assertIs(off_report["europeanized"]["penalized"], True)
+        # 4.1.0：欧化仅在存在高置信度命中（highTotal > 0）时计分/扣分；total == 0 → 不计分
+        self.assertIs(off_report["europeanized"]["penalized"], False)
+        self.assertEqual(off_report["europeanized"]["total"], 0)
+        self.assertEqual(off_report["europeanized"]["highTotal"], 0)
+        self.assertEqual(off_report["europeanized"]["status"], "pass")
         self.assertIs(off_report["informal"]["enabled"], False)
         self.assertEqual(off_report["informal"]["status"], "strict")
         self.assertTrue(off_report["informal"]["note"])
@@ -2060,7 +2185,7 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(old_detail["report"]["informal"]["status"], "allowed")
 
     def test_v3_default_demo_report(self):
-        """默认 demo（v4 定稿 seed，2404 条）：76 分 / good；词性占比 / 倾向 / 句式多样性未达标，单类词频占比为提醒。"""
+        """默认 demo（v4 定稿 seed，4.1.0 起 2378 条）：77 分 / good；词性占比 / 倾向 / 句式多样性未达标，单类词频占比通过。"""
         boot, _ = self.call("GET", "/api/bootstrap")
         project = boot["project"]
         self.assertEqual(project["sentimentRequirement"]["enabled"], dict(DEFAULT_SENTIMENT_ENABLED))
@@ -2073,18 +2198,18 @@ class ServerTestCase(unittest.TestCase):
         data, _ = self.call("POST", "/api/check", {"project": project})
         report = data["report"]
         self.assertEqual(report["meta"]["version"], ENGINE_VERSION)
-        self.assertEqual(report["score"], 76)
+        self.assertEqual(report["score"], 77)
         self.assertEqual(report["verdict"], "good")
         self.assertEqual(report["verdictLabel"], "良好")
         self.assertEqual(
             {key: report["stats"][key] for key in ("pass", "warn", "fail")},
-            {"pass": 9, "warn": 4, "fail": 3},
+            {"pass": 10, "warn": 3, "fail": 3},
         )
         self.assertEqual(
             [(item["key"], item["status"], item["enabled"]) for item in report["languageChecks"]],
             [
                 ("sentiment_share", "fail", True),
-                ("word_repeat_share", "warn", True),
+                ("word_repeat_share", "pass", True),
                 ("word_repeat_count", "pass", True),
                 ("europeanized", "pass", True),
                 ("polarity", "fail", True),
@@ -2094,10 +2219,12 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(report["sentimentCheck"]["status"], "fail")
         self.assertEqual(
             [(row["key"], row["actual"], row["target"]) for row in report["sentimentCheck"]["rows"]],
-            [("positive", 11, 25), ("neutral", 81, 55), ("negative", 8, 20)],
+            [("positive", 12, 25), ("neutral", 79, 55), ("negative", 9, 20)],
         )
         self.assertEqual(report["europeanized"]["total"], 0)
-        self.assertIs(report["europeanized"]["penalized"], True)
+        self.assertEqual(report["europeanized"]["highTotal"], 0)
+        self.assertIs(report["europeanized"]["penalized"], False)
+        self.assertEqual(report["europeanized"]["status"], "pass")
         self.assertEqual(report["informal"]["status"], "strict")
 
         polarity = report["polarityCheck"]
@@ -2108,8 +2235,8 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(
             [c["actual"] for c in polarity["characters"]],
             [
-                {"positive": 8, "neutral": 74, "negative": 18},
-                {"positive": 18, "neutral": 79, "negative": 3},
+                {"positive": 9, "neutral": 71, "negative": 20},
+                {"positive": 20, "neutral": 77, "negative": 3},
             ],
         )
         self.assertEqual([s["name"] for s in polarity["scenes"]], ["场景 1", "场景 2"])
@@ -2192,7 +2319,10 @@ class ServerTestCase(unittest.TestCase):
         )
         self.assertEqual([row["target"] for row in report["sentimentCheck"]["rows"]], [25, 55, 20])
         self.assertTrue(all(row["enabled"] for row in report["sentimentCheck"]["rows"]))
-        self.assertIs(report["europeanized"]["penalized"], True)
+        self.assertIs(report["europeanized"]["penalized"], False)
+        self.assertEqual(report["europeanized"]["total"], 0)
+        self.assertEqual(report["europeanized"]["highTotal"], 0)
+        self.assertEqual(report["europeanized"]["status"], "pass")
         self.assertEqual(report["informal"]["status"], "strict")
         # v3 两项也按默认启用并进入报告
         self.assertIs(report["polarityCheck"]["enabled"], True)
@@ -2794,7 +2924,8 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("application/json", hdrs.get("content-type", ""))
         data = json.loads(payload.decode("utf-8"))
-        self.assertEqual(set(data.keys()), {"deleted", "deletedIds", "reports"})
+        self.assertEqual(set(data.keys()), {"deleted", "deletedIds", "reports", "revision"})
+        self.assertEqual(data["revision"], 6, "5 次 check + 1 次 bulk-delete")
         self.assertEqual(data["deleted"], 2)
         self.assertEqual(data["deletedIds"], [ids[3], ids[1]], "deletedIds 按历史列表顺序（新→旧）")
         self.assertEqual(sorted(data["deletedIds"]), sorted([ids[1], ids[3]]))
@@ -2967,7 +3098,8 @@ class ServerTestCase(unittest.TestCase):
             msg = self.expect_error(
                 "POST", "/api/reports/bulk-delete", {"ids": [ids[0], ids[1]]}, expect=500
             )
-        self.assertIn("模拟磁盘写入失败", msg)
+        # DATA-03：通用 500 不再把内部异常文本泄漏给客户端（日志里仍完整记录）。
+        self.assertNotIn("模拟磁盘写入失败", msg)
         self.assertIn("服务器内部错误", msg)
         self.assertEqual((self.data_dir / "state.json").read_text(encoding="utf-8"), before_text)
         self.assertEqual(self.read_state(), before, "写盘失败时磁盘 state 必须保持原样")
@@ -3005,31 +3137,54 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual([r["id"] for r in after["reports"]], [kept["id"]])
 
     def test_bulk_delete_cors_preflight_and_headers(self):
-        """bulk-delete 的 OPTIONS 预检与 POST 响应都带 CORS 允许头（沿用现有 CORS 配置）。"""
+        """bulk-delete 的 CORS：只对同源/白名单来源回显确切 Origin；默认拒绝其它来源。"""
         created = self.create_report(title="CORS 批量删除")["report"]
+        same_origin = f"http://127.0.0.1:{self.port}"
         status, hdrs, payload = self.http(
             "OPTIONS",
             "/api/reports/bulk-delete",
             headers={
-                "Origin": "http://localhost:5173",
+                "Origin": same_origin,
                 "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "content-type",
+                "Access-Control-Request-Headers": "content-type, if-match",
             },
         )
         self.assertEqual(status, 204)
         self.assertEqual(payload, b"")
-        self.assertEqual(hdrs.get("access-control-allow-origin"), "*")
+        self.assertEqual(hdrs.get("access-control-allow-origin"), same_origin)
+        self.assertEqual(hdrs.get("vary"), "Origin")
         methods = hdrs.get("access-control-allow-methods", "")
         for method in ("GET", "POST", "PUT", "DELETE", "OPTIONS"):
             self.assertIn(method, methods)
-        self.assertIn("Content-Type", hdrs.get("access-control-allow-headers", ""))
+        allow_headers = hdrs.get("access-control-allow-headers", "")
+        self.assertIn("Content-Type", allow_headers)
+        self.assertIn("If-Match", allow_headers)
 
         data, post_hdrs = self.call(
             "POST", "/api/reports/bulk-delete", {"ids": [created["id"]]},
-            headers={"Origin": "http://localhost:5173"},
+            headers={"Origin": same_origin},
         )
         self.assertEqual(data["deleted"], 1)
-        self.assertEqual(post_hdrs.get("access-control-allow-origin"), "*")
+        self.assertEqual(post_hdrs.get("access-control-allow-origin"), same_origin)
+        self.assertEqual(post_hdrs.get("vary"), "Origin")
+
+        # 默认拒绝其它来源（含 localhost:5173）：预检 403，写请求 403 且无副作用、无 CORS 头。
+        before = self.read_state()
+        status, hdrs, _ = self.http(
+            "OPTIONS",
+            "/api/reports/bulk-delete",
+            headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST"},
+        )
+        self.assertEqual(status, 403)
+        self.assertNotIn("access-control-allow-origin", hdrs)
+        status, hdrs, payload = self.http(
+            "POST", "/api/reports/bulk-delete", body={"ids": [created["id"]]},
+            headers={"Origin": "http://localhost:5173"},
+        )
+        self.assertEqual(status, 403)
+        self.assertNotIn("access-control-allow-origin", hdrs)
+        self.assertEqual(json.loads(payload.decode("utf-8")).get("code"), "cross_origin_forbidden")
+        self.assertEqual(self.read_state(), before, "跨源删除必须无副作用")
 
     def test_bulk_delete_concurrent_requests_are_serialized(self):
         """两个并发 bulk-delete 各删一条：都被处理、不丢更新、最终 history 为空（Storage 锁 + HTTP 线程化）。"""
@@ -3057,7 +3212,8 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(sorted(data["deleted"] for _, data in results), [1, 1])
         self.assertEqual(sorted(data["deletedIds"][0] for _, data in results), sorted(ids))
         for _, data in results:
-            self.assertEqual(set(data.keys()), {"deleted", "deletedIds", "reports"})
+            self.assertEqual(set(data.keys()), {"deleted", "deletedIds", "reports", "revision"})
+        self.assertEqual(sorted(data["revision"] for _, data in results), [3, 4])
         self.assertEqual(self.read_state()["reports"], [])
         self.assertEqual(self.call("GET", "/api/reports")[0]["reports"], [])
 
@@ -3137,7 +3293,7 @@ class ServerTestCase(unittest.TestCase):
         path = self.data_dir / "state.json"
         before_text = path.read_text(encoding="utf-8")
         data, hdrs = self.call("POST", "/api/reports/bulk-delete", {"ids": ["rep_nothing_here"]})
-        self.assertEqual(data, {"deleted": 0, "deletedIds": [], "reports": []})
+        self.assertEqual(data, {"deleted": 0, "deletedIds": [], "reports": [], "revision": 0})
         self.assertIn("application/json", hdrs.get("content-type", ""))
         self.assertEqual(path.read_text(encoding="utf-8"), before_text, "空历史未命中不应重写 state")
         self.assertEqual(self.call("GET", "/api/reports")[0]["reports"], [])
@@ -3771,7 +3927,7 @@ class ServerTestCase(unittest.TestCase):
     def test_v4_lexicon_marker_3_0_migrates_keeping_custom_and_old_words(self):
         """v3 marker（3.0.0）：补齐 v4 新词、保留全部旧词与自拟（含与新增 seed 同词的自拟），幂等、可 reset。"""
         seed = validate_lexicon(samples.default_lexicon())
-        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.0.0")
+        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.1.0")
         boot, _ = self.call("GET", "/api/bootstrap")
         self.assertEqual(boot["lexicon"], seed, "全新 state 的词库应是规范化后的 v4 seed")
         self.assertEqual(self.read_state()["lexiconSeedVersion"], DEFAULT_LEXICON_VERSION)
@@ -3821,7 +3977,7 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(boot3["lexicon"], merged)
         self.assertEqual(self.read_state(), before)
 
-        # 迁移只做一次：marker 已是 4.0.0，删掉一条内置词后重启不会补回
+        # 迁移只做一次：marker 已是当前版本（4.1.0），删掉一条内置词后重启不会补回
         state2 = self.read_state()
         state2["lexicon"] = [e for e in state2["lexicon"] if e["id"] != seed[0]["id"]]
         self._write_state_raw(state2)
@@ -3840,7 +3996,7 @@ class ServerTestCase(unittest.TestCase):
 
 
 # ==========================================================================
-# 13. v3 词库严格校验（纯单测，不启 HTTP）：7 库 / 5 级极性 / 8 词性 / 新标签 / 语境 / 上限
+# 13. v3 词库严格校验（纯单测，不启 HTTP）：7 库 / 5 级极性 / 8 类词性（内置 7 类）/ 新标签 / 语境 / 上限
 # ==========================================================================
 
 
@@ -4448,7 +4604,7 @@ class V4CharacterConfigUnitTests(unittest.TestCase):
         return str(exc)
 
     def test_v4_default_constants_match_contract(self):
-        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.0.0")
+        self.assertEqual(DEFAULT_LEXICON_VERSION, "4.1.0")
         self.assertEqual(
             DEFAULT_POLARITY_REQUIREMENT,
             {

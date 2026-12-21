@@ -7,14 +7,18 @@
 - 首次运行写入演示项目 + 内置词库（来自 ``backend.samples``）；
 - 原子写 ``state.json``（同目录临时文件 + ``os.replace``，UTF-8、ensure_ascii=False）；
 - 最多保留 30 条审校历史（最新在前）；
+- ``state.json`` 带整数 ``revision``（乐观并发）：每次成功提交 +1，变更请求必须带当前 revision；
 - 导出 Markdown / JSON 到 ``<data_dir>/exports``；
 - 所有 Web 输入的形状 / 枚举校验（错误信息为中文；v1 字段错误 → 400，v2/v3 新增字段错误 → 422）；
 - v1/v2 旧 state 的词库在载入时一次性迁移到 v3（7 库 / 5 级极性），旧报告原样保留。
+- 损坏 state：语法损坏整体备份后重建；字段级语义损坏先备份 ``state.corrupt-*``，再逐项修复/回退，
+  保留未受影响的数据（项目 / 词库 / 报告互不牵连）。
 """
 
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import json
 import logging
@@ -31,8 +35,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-APP_NAME = "章法"
-APP_VERSION = "1.0.0"
+try:  # 与 backend/__init__.py 的版本号保持单一来源（发布时由 lead 统一升级）
+    from . import APP_NAME, APP_VERSION
+except ImportError:  # pragma: no cover - 兼容以脚本方式直接加载 storage.py 的历史场景
+    APP_NAME = "章法"
+    APP_VERSION = "1.0.0"
 SCHEMA_VERSION = 1
 MAX_REPORTS = 30
 
@@ -45,6 +52,13 @@ MAX_WORD_CHARS = 60
 MAX_NOTE_CHARS = 300
 MAX_LEXICON_ENTRIES = 5_000
 MAX_BULK_DELETE = 100
+
+# DATA-02：按数据目录的跨进程独占锁文件（app.py 启动时持有；进程退出/崩溃由 OS 自动释放）。
+LOCK_NAME = ".zhangfa.lock"
+
+# 报告数值的安全上限：报告里的字数不可能超过文章长度，巨大整数只可能是脏数据；
+# 夹到 JS 安全整数上限以内，避免前端 JSON.parse 后变成 Infinity。
+MAX_REPORT_WORD_COUNT = 2_147_483_647
 
 # v3：7 大词库 / 5 级极性 / 8 词性（见 V3_CONTRACT.md §2.1）
 CATEGORIES = ("emotion", "action", "expression", "psyche", "appearance", "scene", "imagery")
@@ -106,8 +120,8 @@ TAG_ENUMS = {
 MAX_CONTEXT_CHARS = 160
 
 # 旧 v1/v2 数据迁移到 v3、v3→v4 项目迁移的映射（见 V3_CONTRACT.md §2.4、V4_CONTRACT.md §2.2）
-# v4：storage 迁移目标版本；lexicon-v4 定稿后与 lexicon_seed.DEFAULT_LEXICON_VERSION 一致。
-DEFAULT_LEXICON_VERSION = "4.0.0"
+# v4：storage 迁移目标版本；与 lexicon_seed.DEFAULT_LEXICON_VERSION 保持一致（4.1.0 = v4 + ENG-03）。
+DEFAULT_LEXICON_VERSION = "4.1.0"
 LEGACY_LEXICON_VERSIONS = ("1.0.0", "2.0.0")
 LEGACY_CATEGORIES = ("emotion", "action", "modality", "scene")
 LEGACY_SENTIMENT_POLARITY = {
@@ -225,6 +239,55 @@ class NotFoundError(StorageError):
     status = 404
 
 
+class DataDirBusyError(StorageError):
+    """数据目录已被另一个章法实例占用（跨进程锁获取失败）。"""
+
+    status = 409
+    code = "data_dir_in_use"
+
+
+class DataDirLockError(StorageError):
+    """无法创建/锁定数据目录锁文件（权限、只读目录等环境问题）。"""
+
+    status = 500
+    code = "data_dir_lock_failed"
+
+
+class RevisionError(StorageError):
+    """revision 相关的客户端错误基类；``revision`` 为服务端当前值。"""
+
+    code = "revision_error"
+
+    def __init__(self, message: str, *, revision: int = 0):
+        super().__init__(message)
+        self.revision = int(revision)
+
+
+class RevisionRequiredError(RevisionError):
+    """变更请求缺少 If-Match 头 → 428。"""
+
+    status = 428
+    code = "revision_required"
+
+
+class RevisionInvalidError(RevisionError):
+    """If-Match 头格式非法（不是当前 revision 整数）→ 400。"""
+
+    status = 400
+    code = "revision_invalid"
+
+
+class RevisionConflictError(RevisionError):
+    """If-Match 与当前 revision 不一致（期间已有写入）→ 409；不写盘、无副作用。"""
+
+    status = 409
+    code = "revision_conflict"
+
+
+class StateCorruptError(ValueError):
+    """state.json 整体不可恢复（根节点不是对象 / 版本不支持等）；由 _ensure_loaded 备份后重建。"""
+
+
 # ---------------------------------------------------------------------------
 # 基础工具
 # ---------------------------------------------------------------------------
@@ -258,7 +321,12 @@ def _unique_id(prefix: str, used: set) -> str:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """有限数值（含整数）；拒绝 bool、NaN、±Infinity。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return True
 
 
 def _coerce_bool(value: Any, label: str) -> bool:
@@ -270,7 +338,15 @@ def _coerce_bool(value: Any, label: str) -> bool:
 def _coerce_percent(value: Any, label: str) -> Any:
     if not _is_number(value):
         raise ValidationError(f"{label} 必须为 0–100 的数字")
-    number = float(value)
+    if isinstance(value, int):
+        # 整数先做范围判断，避免 float(10**400) 抛 OverflowError → 500。
+        if value < 0 or value > 100:
+            raise ValidationError(f"{label} 必须在 0–100 之间")
+        return int(value)
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValidationError(f"{label} 必须为 0–100 的数字") from exc
     if not math.isfinite(number):
         raise ValidationError(f"{label} 必须为 0–100 的数字")
     if number < 0 or number > 100:
@@ -1069,14 +1145,38 @@ def _seed_v3_entries() -> list[dict]:
 
 
 def _seed_version() -> str:
-    """新数据 / 迁移后写入的 lexiconSeedVersion：取自当前 seed（v4 定稿后为 "4.0.0"）。
+    """新数据 / 迁移后写入的 lexiconSeedVersion：取自当前 seed（4.1.0 起为 "4.1.0"）。
 
     迁移以「state marker != 本版本」为触发条件：保留「新数据 seed 版本从 seed 取」的
-    v3 语义，可避免 seed 尚未升级时把 marker 提前写成 4.0.0 而导致 v4 新词不再补入。
+    v3 语义，可避免 seed 尚未升级时把 marker 提前写成新版本而导致新词不再补入。
     """
     from backend.lexicon_seed import DEFAULT_LEXICON_VERSION as seed_version  # noqa: PLC0415
 
     return str(seed_version or DEFAULT_LEXICON_VERSION)
+
+
+def _cleanup_retired_scene_words(entries: list[dict]) -> tuple[list[dict], int]:
+    """清退旧版内置场景库里的代词 / 纯介词 / 泛方位词（ENG-03，4.1.0 迁移专用）。
+
+    只删除 ``builtin is True and category == "scene" and word in RETIRED_SCENE_WORDS`` 的
+    旧内置词条：用户自建/改名词条（``builtin=False``，即使同词）保留，其他分类、报告不动。
+    调用方保证只在旧 marker 迁移时调用；正常加载 4.1.0 state 不会走到这里（幂等）。
+    """
+    from backend.lexicon_seed import RETIRED_SCENE_WORDS  # noqa: PLC0415
+
+    kept: list[dict] = []
+    removed = 0
+    for entry in entries:
+        if (
+            isinstance(entry, dict)
+            and entry.get("builtin") is True
+            and entry.get("category") == "scene"
+            and entry.get("word") in RETIRED_SCENE_WORDS
+        ):
+            removed += 1
+            continue
+        kept.append(entry)
+    return kept, removed
 
 
 def _migrate_project_to_v4(raw_project: Any) -> tuple[Any, bool]:
@@ -1227,6 +1327,113 @@ def _migrate_lexicon_to_v3(lexicon: Any, seed_entries: list[dict]) -> list[dict]
 # ---------------------------------------------------------------------------
 
 
+MAX_SAFE_JSON_INT = 2**53 - 1
+
+
+def _normalize_report_score(value: Any) -> int:
+    """把报告分数规范为 0–100 的整数；NaN / ±Infinity / 溢出 / 非数值 → 0。"""
+    if not _is_number(value):
+        return 0
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if not math.isfinite(number):
+        return 0
+    try:
+        score = int(round(number))
+    except (OverflowError, ValueError):
+        return 0
+    return max(0, min(100, score))
+
+
+def _normalize_report_word_count(value: Any) -> int:
+    """把报告字数规范为非负整数并夹到安全上限；NaN / ±Infinity / 溢出 → 0。"""
+    if not _is_number(value):
+        return 0
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if not math.isfinite(number):
+        return 0
+    if number <= 0:
+        return 0
+    if number >= MAX_REPORT_WORD_COUNT:
+        return MAX_REPORT_WORD_COUNT
+    try:
+        return int(number)
+    except (OverflowError, ValueError):
+        return 0
+
+
+def _json_safe(value: Any, repaired: Optional[list] = None) -> Any:
+    """递归生成 JSON 安全副本：非有限 float → None，超出 JS 安全范围的整数 → 夹紧，未知类型 → str。
+
+    传入 ``repaired`` 列表时，会记录发生修复的项（用于判断是否需要备份/落盘）。
+    """
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return value
+        if repaired is not None:
+            repaired.append("non-finite")
+        return None
+    if isinstance(value, int):
+        if -MAX_SAFE_JSON_INT <= value <= MAX_SAFE_JSON_INT:
+            return int(value)
+        if repaired is not None:
+            repaired.append("integer-overflow")
+        return max(-MAX_SAFE_JSON_INT, min(MAX_SAFE_JSON_INT, value))
+    if isinstance(value, dict):
+        result: dict = {}
+        for key, item in value.items():
+            safe_key = key if isinstance(key, str) else str(key)
+            result[safe_key] = _json_safe(item, repaired)
+        return result
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item, repaired) for item in value]
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat(timespec="seconds")
+    if repaired is not None:
+        repaired.append(f"unsupported:{type(value).__name__}")
+    return str(value)
+
+
+def _sanitize_loaded_report(report: dict) -> tuple[dict, bool]:
+    """修复从 state.json 读出的单条报告：顶层数值/结构规范化 + 递归去除非有限数。
+
+    返回 ``(修复后的报告, 是否有改动)``。报告 id 合法性由调用方判定。
+    """
+    repaired: list = []
+    clean = _json_safe(report, repaired)
+    changed = bool(repaired)
+
+    score = _normalize_report_score(clean.get("score"))
+    if clean.get("score") != score or not isinstance(clean.get("score"), int) or isinstance(clean.get("score"), bool):
+        changed = True
+    clean["score"] = score
+
+    word_count = _normalize_report_word_count(clean.get("wordCount"))
+    if clean.get("wordCount") != word_count or not isinstance(clean.get("wordCount"), int) or isinstance(clean.get("wordCount"), bool):
+        changed = True
+    clean["wordCount"] = word_count
+
+    if not isinstance(clean.get("issues"), list):
+        clean["issues"] = []
+        changed = True
+    if not isinstance(clean.get("projectTitle"), str):
+        clean["projectTitle"] = ""
+        changed = True
+    if not isinstance(clean.get("createdAt"), str):
+        clean["createdAt"] = ""
+        changed = True
+    return clean, changed
+
+
 def summarize_report(report: Any) -> dict:
     """把完整 Report 压缩为列表页使用的 ReportSummary。"""
     if not isinstance(report, dict):
@@ -1244,12 +1451,7 @@ def summarize_report(report: Any) -> dict:
     if not isinstance(created_at, str):
         created_at = ""
 
-    score_raw = report.get("score", 0)
-    try:
-        score = int(round(float(score_raw)))
-    except (TypeError, ValueError):
-        score = 0
-    score = max(0, min(100, score))
+    score = _normalize_report_score(report.get("score", 0))
 
     verdict = report.get("verdict")
     if not isinstance(verdict, str) or not verdict:
@@ -1258,10 +1460,7 @@ def summarize_report(report: Any) -> dict:
     if not isinstance(verdict_label, str) or not verdict_label:
         verdict_label = ""
 
-    word_count = report.get("wordCount", 0)
-    if not _is_number(word_count):
-        word_count = 0
-    word_count = int(word_count)
+    word_count = _normalize_report_word_count(report.get("wordCount", 0))
 
     issues = report.get("issues")
     issue_count = len(issues) if isinstance(issues, list) else 0
@@ -1341,12 +1540,9 @@ def _finalize_report(report: Any, project: dict, used_ids: set) -> dict:
     if not isinstance(report.get("aiPrompt"), str):
         report["aiPrompt"] = ""
 
-    score_raw = report.get("score", 0)
-    try:
-        score = int(round(float(score_raw)))
-    except (TypeError, ValueError):
-        score = 0
-    report["score"] = max(0, min(100, score))
+    # DATA-03：引擎结果落盘前统一做 JSON 安全化（非有限数 → None、溢出整数夹紧），
+    # 顶层 score/wordCount 规范为有限整数；这样 _save_state(allow_nan=False) 与导出都不会被脏数据打爆。
+    report, _ = _sanitize_loaded_report(report)
     return report
 
 
@@ -1381,6 +1577,100 @@ def open_folder(path: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 
+class DataDirLock:
+    """按数据目录的跨进程独占锁（非阻塞；进程存活期间持有，退出/崩溃由 OS 自动释放）。
+
+    - Windows：``msvcrt.locking(fd, LK_NBLCK, 1)``（等价独占字节锁）；
+    - POSIX：``fcntl.flock(fd, LOCK_EX | LOCK_NB)``。
+
+    锁文件 ``<data_dir>/.zhangfa.lock`` 常驻不删；是否被占用只看内核锁状态，
+    因此陈旧锁文件（上次进程崩溃遗留）不会阻塞下一次启动。
+
+    注意：锁只由 ``app.py`` 主入口获取；``Storage`` / ``create_server`` 本身不强制单实例
+    （同进程的单元测试会同时打开多个 ``Storage`` 指向同一目录）。
+    """
+
+    def __init__(self, data_dir: Any):
+        self.data_dir = Path(os.path.expandvars(os.path.expanduser(str(data_dir)))).resolve()
+        self.lock_path = self.data_dir / LOCK_NAME
+        self._fd: Optional[int] = None
+
+    def acquire(self) -> "DataDirLock":
+        if self._fd is not None:
+            return self
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(self.lock_path), os.O_RDWR | os.O_CREAT, 0o644)
+        except OSError as exc:
+            raise DataDirLockError(f"无法打开数据目录锁文件（{self.lock_path}）：{exc}") from exc
+        busy = False
+        try:
+            try:
+                if os.fstat(fd).st_size == 0:
+                    os.write(fd, b"\0")
+            except OSError:
+                pass
+            if sys.platform == "win32":
+                import msvcrt  # noqa: PLC0415 - 仅 Windows
+
+                os.lseek(fd, 0, os.SEEK_SET)
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                except OSError as exc:
+                    if getattr(exc, "errno", None) in (errno.EACCES, errno.EDEADLK, errno.EAGAIN):
+                        busy = True
+                    raise
+            else:
+                import fcntl  # noqa: PLC0415 - 仅 POSIX
+
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError as exc:
+                    if getattr(exc, "errno", None) in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                        busy = True
+                    raise
+        except OSError as exc:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            if busy:
+                raise DataDirBusyError(f"该数据目录已被另一个实例使用：{self.data_dir}") from exc
+            raise DataDirLockError(f"无法锁定数据目录（{self.lock_path}）：{exc}") from exc
+        self._fd = fd
+        return self
+
+    def release(self) -> None:
+        fd = self._fd
+        self._fd = None
+        if fd is None:
+            return
+        try:
+            if sys.platform == "win32":
+                import msvcrt  # noqa: PLC0415
+
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl  # noqa: PLC0415
+
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            logger.warning("释放数据目录锁失败（进程退出后由系统回收）", exc_info=True)
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def __enter__(self) -> "DataDirLock":
+        return self.acquire()
+
+    def __exit__(self, *exc_info: Any) -> bool:
+        self.release()
+        return False
+
+
 class Storage:
     """``<data_dir>/state.json`` 的线程安全读写门面。"""
 
@@ -1406,12 +1696,47 @@ class Storage:
         with self._lock:
             if self._state is not None:
                 return
+            self._state_repaired = False
             if self.state_path.exists():
                 try:
                     self._state = self._read_state_file()
+                except StateCorruptError as exc:
+                    # 结构不可恢复（根节点/版本不对）：备份原文件后重建演示数据
+                    backup = self._backup_corrupt_state()
+                    logger.warning(
+                        "state.json 结构无法恢复（%s），%s；将重新初始化演示数据",
+                        exc,
+                        f"已备份为 {backup.name}" if backup else "备份失败",
+                    )
+                except StorageError:
+                    # 环境 / 种子暂未就绪等非损坏错误：不要备份并重建用户数据
+                    raise
+                except FileNotFoundError:
+                    # 极小概率：exists() 之后文件被外部删除 → 按首次运行初始化
+                    self._state = None
+                except OSError as exc:
+                    # 读取权限等环境问题：不误备份用户数据
+                    raise StorageError(f"读取数据失败：{exc}") from exc
+                except Exception as exc:  # noqa: BLE001 - JSON 语法损坏等 → 备份后重建
+                    backup = self._backup_corrupt_state()
+                    logger.warning(
+                        "state.json 无法解析（%s），%s；将重新初始化演示数据",
+                        exc,
+                        f"已备份为 {backup.name}" if backup else "备份失败",
+                    )
+                else:
                     lexicon_migrated = bool(getattr(self, "_lexicon_seed_migrated", False))
                     project_migrated = bool(getattr(self, "_project_migrated", False))
-                    if lexicon_migrated or project_migrated:
+                    repaired = bool(getattr(self, "_state_repaired", False))
+                    if repaired:
+                        # 字段级语义损坏：先保留原始文件备份，再写回修复结果（保留未受影响的数据）
+                        backup = self._backup_corrupt_state()
+                        logger.warning(
+                            "state.json 存在损坏字段，%s；已就地修复/隔离并保留未受影响的数据",
+                            f"原文件已备份为 {backup.name}" if backup else "备份失败",
+                        )
+                        self._save_state(self._state)
+                    elif lexicon_migrated or project_migrated:
                         self._save_state(self._state)
                     if lexicon_migrated:
                         logger.info(
@@ -1424,16 +1749,6 @@ class Storage:
                             "已将旧版项目迁移到 v4：逐角色倾向开关/目标已补齐，句式多样性上限已夹紧。"
                         )
                     return
-                except StorageError:
-                    # 环境 / 种子暂未就绪等非损坏错误：不要备份并重建用户数据
-                    raise
-                except Exception as exc:  # noqa: BLE001 - 损坏时备份后重建
-                    backup = self._backup_corrupt_state()
-                    logger.warning(
-                        "state.json 无法读取（%s），%s；将重新初始化演示数据",
-                        exc,
-                        f"已备份为 {backup.name}" if backup else "备份失败",
-                    )
             self._state = self._seed_state()
             self._save_state(self._state)
 
@@ -1450,19 +1765,23 @@ class Storage:
         except OSError:
             return None
 
-    def _seed_state(self) -> dict:
+    def _seed_project(self) -> dict:
         # 延迟导入：engine 模块由另一代理并行实现；同时便于 PyInstaller 静态分析。
         from backend import samples  # noqa: PLC0415
 
         project = validate_project(samples.default_project())
         project["updatedAt"] = now_iso()
+        return project
+
+    def _seed_state(self) -> dict:
         lexicon = _seed_v3_entries()
         return {
             "version": SCHEMA_VERSION,
             "lexiconSeedVersion": _seed_version(),
-            "project": project,
+            "project": self._seed_project(),
             "lexicon": lexicon,
             "reports": [],
+            "revision": 0,
         }
 
     @staticmethod
@@ -1475,57 +1794,137 @@ class Storage:
 
     def _coerce_state(self, raw: Any) -> dict:
         if not isinstance(raw, dict):
-            raise ValueError("state.json 根节点不是对象")
+            raise StateCorruptError("state.json 根节点不是对象")
         version = raw.get("version", SCHEMA_VERSION)
         if version != SCHEMA_VERSION:
-            raise ValueError(f"不支持的 state.json 版本：{version!r}")
+            raise StateCorruptError(f"不支持的 state.json 版本：{version!r}")
         seed_version = _seed_version()
+        repaired = False
 
-        raw_project = raw.get("project", {})
-        # v3 → v4 项目迁移（读 state 时；补齐逐角色字段 + 组级总闸启用 + 3/3 夹紧），
-        # v4 形态的 state 不会再次迁移（幂等）。
+        # ---- 项目：整体无效时回退默认项目；其余数据不受影响 ----
+        raw_project = raw.get("project")
+        project: Optional[dict] = None
         self._project_migrated = False
-        migrated_project, project_migrated = _migrate_project_to_v4(raw_project)
-        # 角色已是 v4 形态、但句式多样性仍是旧语义（maxRepeat >= windowSize）时，
-        # validate_project 会夹紧为 windowSize-1；同样把结果落盘（幂等，下次不再改写）。
-        diversity_clamped = _sentence_diversity_needs_v4_clamp(raw_project)
-        self._project_migrated = project_migrated or diversity_clamped
-        project = validate_project(migrated_project)
-        if isinstance(raw_project, dict) and isinstance(raw_project.get("updatedAt"), str):
-            project["updatedAt"] = raw_project["updatedAt"]
+        if not isinstance(raw_project, dict):
+            repaired = True
+            raw_project = {}
+        else:
+            # v3 → v4 项目迁移（读 state 时；补齐逐角色字段 + 组级总闸启用 + 3/3 夹紧），
+            # v4 形态的 state 不会再次迁移（幂等）。
+            try:
+                migrated_project, project_migrated = _migrate_project_to_v4(raw_project)
+                # 角色已是 v4 形态、但句式多样性仍是旧语义（maxRepeat >= windowSize）时，
+                # validate_project 会夹紧为 windowSize-1；同样把结果落盘（幂等，下次不再改写）。
+                diversity_clamped = _sentence_diversity_needs_v4_clamp(raw_project)
+                self._project_migrated = project_migrated or diversity_clamped
+                project = validate_project(migrated_project)
+                if isinstance(raw_project.get("updatedAt"), str):
+                    project["updatedAt"] = raw_project["updatedAt"]
+            except Exception as exc:  # noqa: BLE001 - 字段级损坏：回退默认项目
+                logger.warning("state.json 的项目数据无效（%s），已回退为默认项目", exc)
+                project = None
+        if project is None:
+            repaired = True
+            self._project_migrated = False
+            project = self._seed_project()
 
-        raw_lexicon = raw.get("lexicon", [])
-        if not isinstance(raw_lexicon, list):
-            raw_lexicon = []
-        has_legacy_entries = any(_is_legacy_lexicon_entry(item) for item in raw_lexicon)
-        needs_migration = raw.get("lexiconSeedVersion") != seed_version or has_legacy_entries
+        # ---- 词库：旧版迁移失败回退内置词库；当前版损坏则逐条隔离保留有效词条 ----
+        raw_lexicon = raw.get("lexicon")
         self._lexicon_seed_migrated = False
-        if needs_migration:
-            # v1（无 marker）/ v2（2.0.0）/ v3（3.0.0）→ 当前 seed 版本（4.0.0）：
-            # 迁移一次并由 _ensure_loaded 原子写回
-            lexicon = self._merge_seed_lexicon(raw_lexicon)
+        lexicon: list[dict] = []
+        if not isinstance(raw_lexicon, list):
+            repaired = True
+            logger.warning("state.json 的词库不是数组，已回退为内置词库")
+            lexicon = _seed_v3_entries()
             self._lexicon_seed_migrated = True
         else:
-            lexicon = validate_lexicon(raw_lexicon)
-        raw_reports = raw.get("reports", [])
+            has_legacy_entries = any(
+                isinstance(item, dict) and _is_legacy_lexicon_entry(item) for item in raw_lexicon
+            )
+            marker_version = raw.get("lexiconSeedVersion")
+            needs_migration = marker_version != seed_version or has_legacy_entries
+            if needs_migration:
+                # v1（无 marker）/ v2（2.0.0）/ v3（3.0.0）/ v4（4.0.0）→ 当前 seed 版本（4.1.0）：
+                # 迁移一次并由 _ensure_loaded 原子写回。
+                # ENG-03：仅当 marker 是旧版本时清退旧内置场景代词/泛方位词；已是当前版本的
+                # state（含用户自建同名词条）幂等加载，绝不重复清理。
+                try:
+                    merged_lexicon = self._merge_seed_lexicon(raw_lexicon)
+                    if marker_version != seed_version:
+                        merged_lexicon, retired_count = _cleanup_retired_scene_words(merged_lexicon)
+                        if retired_count:
+                            logger.info(
+                                "词库迁移 %s → %s：已清退 %d 条旧版内置场景代词/介词/泛方位词",
+                                marker_version,
+                                seed_version,
+                                retired_count,
+                            )
+                    lexicon = validate_lexicon(merged_lexicon)
+                    self._lexicon_seed_migrated = True
+                except Exception as exc:  # noqa: BLE001 - 旧词库损坏：回退内置词库（原文件已备份）
+                    logger.warning("state.json 的旧版词库迁移失败（%s），已回退为内置词库", exc)
+                    lexicon = _seed_v3_entries()
+                    self._lexicon_seed_migrated = True
+                    repaired = True
+            else:
+                try:
+                    lexicon = validate_lexicon(raw_lexicon)
+                except Exception as exc:  # noqa: BLE001 - 逐条隔离坏词条，保留有效词条
+                    logger.warning("state.json 的词库存在无效词条（%s），将逐条隔离并保留有效词条", exc)
+                    repaired = True
+                    valid: list[dict] = []
+                    for item in raw_lexicon:
+                        if len(valid) >= MAX_LEXICON_ENTRIES:
+                            break
+                        try:
+                            valid.extend(validate_lexicon([item]))
+                        except Exception:  # noqa: BLE001 - 单条坏词条 → 隔离
+                            continue
+                    lexicon = valid[:MAX_LEXICON_ENTRIES]
+
+        # ---- 报告：非数组/坏条目隔离；每条做数值与 JSON 安全化 ----
+        raw_reports = raw.get("reports")
         if not isinstance(raw_reports, list):
-            raise ValueError("state.json 的 reports 不是数组")
+            repaired = True
+            raw_reports = []
         reports: list[dict] = []
         seen_ids: set = set()
         for item in raw_reports:
             if not isinstance(item, dict):
+                repaired = True
                 continue
             rid = item.get("id")
             if not isinstance(rid, str) or not rid.strip() or rid in seen_ids:
+                repaired = True
                 continue
             seen_ids.add(rid)
-            reports.append(item)
+            try:
+                clean, item_repaired = _sanitize_loaded_report(item)
+            except Exception:  # noqa: BLE001 - 单条坏报告 → 隔离
+                repaired = True
+                continue
+            if item_repaired:
+                repaired = True
+            reports.append(clean)
+
+        # ---- revision：旧 state 缺失默认 0（不视为损坏、不备份）；类型非法 → 0 ----
+        raw_revision = raw.get("revision", 0)
+        revision = 0
+        if isinstance(raw_revision, bool) or not isinstance(raw_revision, int) or raw_revision < 0:
+            repaired = True
+        else:
+            revision = raw_revision
+
+        if repaired:
+            logger.warning("state.json 存在损坏字段，已修复/隔离（原文件将备份为 state.corrupt-*）")
+        self._state_repaired = repaired
         return {
             "version": SCHEMA_VERSION,
             "lexiconSeedVersion": seed_version,
             "project": project,
             "lexicon": lexicon,
             "reports": reports[:MAX_REPORTS],
+            "revision": revision,
         }
 
     def _read_state_file(self) -> dict:
@@ -1534,8 +1933,11 @@ class Storage:
         return self._coerce_state(raw)
 
     def _save_state(self, state: dict) -> None:
-        """原子写：同目录临时文件 → fsync → os.replace。"""
-        payload = json.dumps(state, ensure_ascii=False, indent=2, default=_json_default)
+        """原子写：同目录临时文件 → fsync → os.replace；严格 JSON（allow_nan=False）。"""
+        try:
+            payload = json.dumps(state, ensure_ascii=False, indent=2, default=_json_default, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise StorageError("保存数据失败：状态包含无法序列化的数据") from exc
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -1580,6 +1982,7 @@ class Storage:
             "project": state["project"],
             "lexicon": lexicon,
             "reports": self._summaries(reports),
+            "revision": int(state.get("revision", 0)),
             "meta": {
                 "dataDir": str(self.data_dir),
                 "lexiconCount": len(lexicon),
@@ -1607,41 +2010,80 @@ class Storage:
 
     # -- 写入 ----------------------------------------------------------------
 
-    def _commit(self, new_state: dict) -> None:
-        """先落盘，成功后再替换内存状态（失败时内存保持旧值）。"""
+    def _current_revision_locked(self) -> int:
+        self._ensure_loaded()
+        state = self._state or {}
+        revision = state.get("revision", 0)
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            return 0
+        return revision
+
+    def revision(self) -> int:
+        """当前 state revision（只读；用于 If-Match 缺失/格式非法时回传当前值）。"""
+        with self._lock:
+            return self._current_revision_locked()
+
+    def _require_revision_locked(self, expected: Any) -> int:
+        """锁内校验 expected revision；不符/缺失/非法分别抛 409/428/400（含当前值）。"""
+        current = self._current_revision_locked()
+        if expected is None:
+            raise RevisionRequiredError("缺少 If-Match 请求头：请先读取当前 revision 后重试", revision=current)
+        if isinstance(expected, bool) or not isinstance(expected, int) or expected < 0:
+            raise RevisionInvalidError('If-Match 头必须为当前 revision 整数（如 3 或 "3"）', revision=current)
+        if expected != current:
+            raise RevisionConflictError(
+                f"数据已被其他操作更新（当前 revision 为 {current}，请求基于 {expected}），请刷新后重试",
+                revision=current,
+            )
+        return current
+
+    def assert_revision(self, expected: Any) -> int:
+        """校验 If-Match 是否等于当前 revision；不符即抛 409（无任何副作用）。"""
+        with self._lock:
+            return self._require_revision_locked(expected)
+
+    def _commit(self, new_state: dict, *, expected_revision: Any) -> int:
+        """先校验 revision、再落盘、成功后才替换内存状态（失败时磁盘与内存都保持旧值）。
+
+        返回提交后的新 revision（旧值 + 1）。
+        """
+        current = self._require_revision_locked(expected_revision)
+        new_revision = current + 1
+        new_state["revision"] = new_revision
         self._save_state(new_state)
         self._state = new_state
+        return new_revision
 
-    def set_project(self, payload: Any) -> dict:
+    def set_project(self, payload: Any, *, expected_revision: Any = None) -> tuple[dict, int]:
         project = validate_project(payload)
         with self._lock:
             self._ensure_loaded()
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             project["updatedAt"] = now_iso()
             new_state["project"] = project
-            self._commit(new_state)
-            return copy.deepcopy(project)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return copy.deepcopy(project), new_revision
 
-    def set_lexicon(self, entries: Any) -> list[dict]:
+    def set_lexicon(self, entries: Any, *, expected_revision: Any = None) -> tuple[list[dict], int]:
         lexicon = validate_lexicon(entries)
         with self._lock:
             self._ensure_loaded()
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             new_state["lexicon"] = lexicon
-            self._commit(new_state)
-            return copy.deepcopy(lexicon)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return copy.deepcopy(lexicon), new_revision
 
-    def reset_lexicon(self) -> list[dict]:
+    def reset_lexicon(self, *, expected_revision: Any = None) -> tuple[list[dict], int]:
         lexicon = _seed_v3_entries()
         with self._lock:
             self._ensure_loaded()
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             new_state["lexicon"] = lexicon
             new_state["lexiconSeedVersion"] = _seed_version()
-            self._commit(new_state)
-            return copy.deepcopy(lexicon)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return copy.deepcopy(lexicon), new_revision
 
-    def reset_demo(self) -> dict:
+    def reset_demo(self, *, expected_revision: Any = None) -> tuple[dict, int]:
         from backend import samples  # noqa: PLC0415
 
         project = validate_project(samples.default_project())
@@ -1650,13 +2092,17 @@ class Storage:
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             project["updatedAt"] = now_iso()
             new_state["project"] = project
-            self._commit(new_state)
-            return copy.deepcopy(project)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return copy.deepcopy(project), new_revision
 
-    def check(self, payload: Any) -> tuple[dict, dict, list[dict]]:
+    def check(self, payload: Any, *, expected_revision: Any = None) -> tuple[dict, dict, list[dict], int]:
         """保存项目 → 用已存词库调用引擎分析 → 生成报告入历史（事务式一次落盘）。
 
-        返回 ``(report, project, reports_summaries)``。
+        DATA-04：长文分析（``engine.analyze``）在锁外执行；锁内只做 revision 校验与词库快照，
+        分析完成后再加锁、再次校验 revision（期间有写入 → 409，不提交旧结果）、规范化报告并落盘。
+        任何异常都不会留下半提交 state。
+
+        返回 ``(report, project, reports_summaries, new_revision)``。
         """
         project = validate_project(payload)
         if not project["article"].strip():
@@ -1664,14 +2110,22 @@ class Storage:
 
         from backend import engine  # noqa: PLC0415
 
+        # 阶段 1（短锁）：校验 revision + 取词库快照；随后立即释放锁，供 GET / 其他请求并发。
         with self._lock:
             self._ensure_loaded()
+            self._require_revision_locked(expected_revision)
+            lexicon_snapshot = copy.deepcopy(self._state["lexicon"])  # type: ignore[index]
+
+        # 阶段 2（无锁）：长文计算可以耗时数秒，不得阻塞并发读。
+        try:
+            report = engine.analyze(copy.deepcopy(project), lexicon_snapshot)
+        except ValueError as exc:
+            raise ValidationError(str(exc) or "文章内容为空") from exc
+
+        # 阶段 3（短锁）：再次校验 revision → 复制 state → 规范化/生成摘要 → 原子提交。
+        with self._lock:
+            self._require_revision_locked(expected_revision)
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
-            lexicon_snapshot = copy.deepcopy(new_state["lexicon"])
-            try:
-                report = engine.analyze(copy.deepcopy(project), lexicon_snapshot)
-            except ValueError as exc:
-                raise ValidationError(str(exc) or "文章内容为空") from exc
 
             now = now_iso()
             project["updatedAt"] = now
@@ -1680,17 +2134,23 @@ class Storage:
                 for item in new_state["reports"]
                 if isinstance(item, dict) and item.get("id")
             }
-            report = _finalize_report(report, project, used_ids)
+            try:
+                report = _finalize_report(report, project, used_ids)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise StorageError(f"分析结果无效，未保存：{exc}") from exc
             new_state["project"] = project
             new_state["reports"] = ([report] + list(new_state["reports"]))[:MAX_REPORTS]
-            self._commit(new_state)
+            # 先完成全部摘要计算（可能因脏数据失败），成功后才提交；避免半提交或“已落盘却 500”。
+            summaries = self._summaries(new_state["reports"])
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
             return (
                 copy.deepcopy(report),
                 copy.deepcopy(project),
-                self._summaries(new_state["reports"]),
+                summaries,
+                new_revision,
             )
 
-    def delete_report(self, report_id: Any) -> list[dict]:
+    def delete_report(self, report_id: Any, *, expected_revision: Any = None) -> tuple[list[dict], int]:
         rid = normalize_report_id(report_id)
         with self._lock:
             self._ensure_loaded()
@@ -1699,10 +2159,11 @@ class Storage:
             if len(reports) == len(new_state["reports"]):
                 raise NotFoundError("未找到该审校报告，可能已被删除")
             new_state["reports"] = reports
-            self._commit(new_state)
-            return self._summaries(reports)
+            summaries = self._summaries(reports)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return summaries, new_revision
 
-    def delete_reports(self, payload: Any) -> dict:
+    def delete_reports(self, payload: Any, *, expected_revision: Any = None) -> tuple[dict, int]:
         """批量删除审校报告（POST /api/reports/bulk-delete）。
 
         body ``{"ids": [...]}``：1–100 个非空字符串，去重；未知 id 忽略；空数组 / 类型错 → 422。
@@ -1732,6 +2193,7 @@ class Storage:
 
         with self._lock:
             self._ensure_loaded()
+            current = self._require_revision_locked(expected_revision)
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             wanted = set(ids)
             kept: list[dict] = []
@@ -1742,14 +2204,16 @@ class Storage:
                     deleted_ids.append(rid)
                 else:
                     kept.append(item)
+            new_revision = current
             if deleted_ids:
                 new_state["reports"] = kept
-                self._commit(new_state)
-            return {
+                new_revision = self._commit(new_state, expected_revision=expected_revision)
+            result = {
                 "deleted": len(deleted_ids),
                 "deletedIds": deleted_ids,
                 "reports": self._summaries(kept),
             }
+            return result, new_revision
 
     # -- 导出 ----------------------------------------------------------------
 
@@ -1784,7 +2248,11 @@ class Storage:
                     markdown = engine.build_markdown(report)
                 content = markdown if markdown.endswith("\n") else markdown + "\n"
             else:
-                content = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+                # DATA-03：导出必须是严格 JSON（不允许 Infinity / NaN），也不得因脏数据 500。
+                try:
+                    content = json.dumps(_json_safe(report), ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+                except (TypeError, ValueError) as exc:
+                    raise StorageError("报告包含无法导出的数据，请重新审校后再导出") from exc
 
             try:
                 self.exports_dir.mkdir(parents=True, exist_ok=True)

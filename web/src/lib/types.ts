@@ -623,8 +623,12 @@ export interface BootstrapData {
   lexicon: LexiconEntry[];
   reports: ReportSummary[];
   meta: { dataDir: string; lexiconCount: number; reportCount: number; version: string };
+  /** 数据版本号（单调递增）；所有变更请求都必须以 If-Match 携带当前版本。 */
+  revision: number;
 }
 
 export interface ApiErrorShape {
   error?: string;
+  code?: string;
+  revision?: number;
 }

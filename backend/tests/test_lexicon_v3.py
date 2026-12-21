@@ -1,17 +1,20 @@
-"""章法 v3 内置词库种子验收测试（v4 起兼作“旧 1972 条基线回归”）。
+"""章法 v3 内置词库种子验收测试（v4 起兼作“旧 1972 条基线回归”，v4.1 起为 ENG-03 清理后基线）。
 
 覆盖 V3_CONTRACT.md §2.1 / §5 的词库种子要求：
 - 7 大词库 / 25 情感 / 7 部位 / 4 神态区域 / 4 心理维度 / 5 外貌类 / 6 场景类 / 3 意象类；
-- 8 类词性；5 级极性（仅 action/expression/appearance/scene，其余为 null）；
+- 8 类词性枚举（v4.1 起内置在库 7 类：代词 0 条）；5 级极性（仅 action/expression/appearance/scene，其余为 null）；
 - contextSensitive 双例句、speechAct 言语行为、compositeAction 复合动作；
 - 无重复 (category, word)、ID 前缀与连续编号、字段齐全且无旧字段；
 - 旧 v2 969 词 100% 保留并映射到新类目；新词 2 字优先；总量与各库下限；
 - build_lexicon() 确定性与幂等；与 storage.validate_lexicon 兼容。
 
-v4（V4_CONTRACT.md §2.3）在 v3 之上只追加：DEFAULT_LEXICON_VERSION="4.0.0"、总量 2404
-（旧 1972 条原样 + 新 432 条）；本文件继续守住旧 969 词、旧 1972 条排序与全部 v3 下限，
+v4（V4_CONTRACT.md §2.3）在 v3 之上只追加：总量 2404；**v4.1（ENG-03）** 清退场景库 62 个
+代词/介词类虚词——旧 1972 段原位替换 36 条场景词（20 代词 + 16 介词），v4 段删除 26 条
+（12 代词 + 14 泛方位），总量 2378（旧 1972 段 + v4/v4.1 段 406 条），
+DEFAULT_LEXICON_VERSION="4.1.0"；本文件继续守住旧 969 词、旧 1972 条排序与全部 v3 下限，
 v4 新词专属断言（语料出处 / note / 新 tag / 新 polysemy 标记等）见 test_lexicon_v4.py。
-确定性排序只对旧 1972 条（按 v3 规则整段有序）成立，v4 新词按“类目 → 标签 → 编排名单”追加。
+确定性排序只对旧 1972 条成立（v4.1 的 36 条原位替换除外，见 SCENE_CLEANUP_REPLACEMENTS），
+v4 新词按“类目 → 标签 → 编排名单”追加。
 
 运行方式（在项目根目录 zhangfa 下）：
     python -m unittest backend.tests.test_lexicon_v3 -v
@@ -108,13 +111,24 @@ OLD_CATEGORY_COUNTS = {
 }
 
 # ---- v4 基线（V4_CONTRACT.md §2.3） ----
-# v3 定稿 1972 条 = 旧 v2 969 + v3 新 1003；v4 只在其后追加 432 条（旧条不改、不重排、不换 ID）。
+# v3 定稿 1972 条 = 旧 v2 969 + v3 新 1003；v4 追加 432 条。
+# v4.1（ENG-03）：旧 1972 段原位替换 36 条场景词（条数/ID 位次不变），v4 段删 26 条 → 406。
 V3_BASELINE_TOTAL = 1972
-V4_TOTAL = 2404
-V4_NEW_TOTAL = 432
+V4_TOTAL = 2378
+V4_NEW_TOTAL = 406
 V4_NEW_MIN, V4_NEW_MAX = 320, 450
-# 旧 1972 条（规范化 JSON：sort_keys、ensure_ascii=False、紧凑分隔符）的 SHA-256。
-V3_BASELINE_SHA256 = "e115a962314abac017f052cedd3e1f592eb52fca546ed9612753ff43e7ed70b3"
+# v4.1 旧 1972 条（规范化 JSON：sort_keys、ensure_ascii=False、紧凑分隔符）的 SHA-256。
+V3_BASELINE_SHA256 = "af25fd6e3d932d4dc685c0e99e755ce36a5f01f4e5614cdcec875fed8617b320"
+# ENG-03 场景清理：旧 1972 段内原位替换的 36 个真实场景词（20 代词 + 16 介词 → 场景名词/形容词/动词）。
+# 它们插在各自标签块内，故排序校验时排除；其余 1936 条仍严格按 v3 规则有序。
+SCENE_CLEANUP_REPLACEMENTS = frozenset({
+    # 地理空间（原：之前 之后 之外 之间 向前 向后 向着 四处 朝着 沿着 这边 这里 透过 那边 那里 隔着）
+    "田埂", "山路", "城门", "城墙", "天井", "弄堂", "山坳", "河堤", "井台", "晒场",
+    "后院", "台阶", "过道", "营帐", "船舱", "山腰",
+    # 氛围基调（原：一切 他人 众人 其他 双方 各自 大家 如何 如此 对方 彼此 怎样 所有 旁人 无人 有人 自己 这么 这般 那么）
+    "清香", "幽香", "花香", "硝烟", "烟尘", "尘土", "潮气", "寒气", "凉意", "恶臭",
+    "清冷", "清幽", "清静", "祥和", "肃静", "沉闷", "嘈杂", "喧哗", "安谧", "沉寂",
+})
 
 # 旧 v2 动作库中 composite=True 的 32 个词；新 seed 必须继续带“复合动作”标记。
 OLD_COMPOSITE_WORDS = (
@@ -259,7 +273,7 @@ class _SeedCase(unittest.TestCase):
 
 class TestV3Metadata(_SeedCase):
     def test_version_and_public_constants(self) -> None:
-        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.0.0")
+        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.1.0")
         self.assertEqual(tuple(seed.CATEGORY_ORDER), CATEGORY_ORDER)
         self.assertEqual(seed.CATEGORY_LABELS, CATEGORY_LABELS)
         self.assertEqual(tuple(seed.POLARITIES), POLARITIES)
@@ -287,9 +301,9 @@ class TestV3Metadata(_SeedCase):
 
     def test_total_size_and_new_word_volume(self) -> None:
         total = len(self.entries)
-        self.assertEqual(total, V4_TOTAL, "v4 词库总量应为 2404（旧 1972 + 新 432）")
+        self.assertEqual(total, V4_TOTAL, "v4.1 词库总量应为 2378（旧 1972 段 + v4/v4.1 段 406）")
         self.assertEqual(len(self.v3_base), V3_BASELINE_TOTAL, "v3 基线 1972 条必须原样在前")
-        self.assertEqual(len(self.v4_new), V4_NEW_TOTAL, "v4 新增应为 432 条")
+        self.assertEqual(len(self.v4_new), V4_NEW_TOTAL, "v4/v4.1 新增段应为 406 条")
         self.assertGreaterEqual(len(self.v4_new), V4_NEW_MIN, "v4 新增不得少于 320 条")
         self.assertLessEqual(len(self.v4_new), V4_NEW_MAX, "v4 新增不得多于 450 条")
         self.assertEqual(len(self.new_entries), total - 969)
@@ -340,7 +354,8 @@ class TestV3Schema(_SeedCase):
             self.assertLessEqual(len(word), 6, f"词条过长：{word!r}")
 
     def test_deterministic_ordering(self) -> None:
-        # 旧 1972 条（v3 定稿）仍按 v3 规则整段有序：类目 → 标签枚举 → 标签内 Unicode。
+        # 旧 1972 条（v3 定稿）仍按 v3 规则整段有序：类目 → 标签枚举 → 标签内 Unicode；
+        # v4.1 的 36 条场景原位替换词（SCENE_CLEANUP_REPLACEMENTS）不参与标签内排序断言。
         cats = [e["category"] for e in self.v3_base]
         self.assertEqual(cats, sorted(cats, key=CATEGORY_ORDER.index), "类目未按契约顺序排列")
         for cat in CATEGORY_ORDER:
@@ -351,8 +366,20 @@ class TestV3Schema(_SeedCase):
                 tags, sorted(tags, key=TAG_ENUMS[cat].index), f"{cat} 的标签未按枚举顺序排列"
             )
             for tag in TAG_ENUMS[cat]:
-                words = [e["word"] for e in rows if e[field] == tag]
+                words = [
+                    e["word"] for e in rows
+                    if e[field] == tag and e["word"] not in SCENE_CLEANUP_REPLACEMENTS
+                ]
                 self.assertEqual(words, sorted(words), f"{cat}/{tag} 内词序未按 Unicode 排序")
+        # v4.1 场景清理只动 scene 库：36 条替换词都在旧 1972 段的 地理空间/氛围基调 两块内。
+        base_replacements = [e for e in self.v3_base if e["word"] in SCENE_CLEANUP_REPLACEMENTS]
+        self.assertEqual(len(base_replacements), 36, "旧 1972 段应有 36 条场景原位替换词")
+        self.assertEqual({e["category"] for e in base_replacements}, {"scene"})
+        self.assertEqual({e[TAG_FIELD["scene"]] for e in base_replacements}, {"地理空间", "氛围基调"})
+        self.assertEqual(
+            sum(1 for e in self.v4_new if e["word"] in SCENE_CLEANUP_REPLACEMENTS), 0,
+            "替换词只落在旧 1972 段，不应混入 v4 新词段",
+        )
         # v4 新词追加在末尾：类目顺序 → 标签分块（首次出现顺序同标签枚举）→ 人工编排名单。
         cats_new = [e["category"] for e in self.v4_new]
         self.assertEqual(cats_new, sorted(cats_new, key=CATEGORY_ORDER.index), "v4 新词类目未按契约顺序追加")
@@ -496,14 +523,19 @@ class TestV3TagCoverage(_SeedCase):
 
 class TestV3WordClassAndLength(_SeedCase):
     def test_eight_word_classes_covered(self) -> None:
+        """v4.1（ENG-03）：内置词库覆盖 7 类词性；8 类枚举保留，代词在内置库中为 0 条。"""
         dist = Counter(e["wordClass"] for e in self.entries)
-        self.assertEqual(set(dist), set(WORD_CLASSES), "词性必须恰好覆盖 8 类")
-        for wc in WORD_CLASSES:
+        builtin_classes = set(WORD_CLASSES) - {"代词"}
+        self.assertEqual(set(dist), builtin_classes, "v4.1 内置词库应恰好覆盖 7 类词性")
+        self.assertEqual(dist.get("代词", 0), 0, "v4.1 清退场景代词后内置词库不应再有代词")
+        for wc in builtin_classes:
             self.assertGreaterEqual(dist[wc], 5, f"词性 {wc} 少于 5 条")
-        for wc in ("量词", "代词", "介词/方位词", "拟声词"):
+        for wc in ("量词", "介词/方位词", "拟声词"):
             self.assertGreaterEqual(dist[wc], 15, f"新词性 {wc} 真实覆盖不足（<15）")
         new_dist = Counter(e["wordClass"] for e in self.new_entries)
-        for wc in WORD_CLASSES:
+        self.assertEqual(new_dist.get("代词", 0), 0, "旧 969 之外的新增词不应再收代词")
+        self.assertGreaterEqual(new_dist.get("介词/方位词", 0), 10, "新增词中 介词/方位词 少于 10 条")
+        for wc in builtin_classes - {"介词/方位词"}:
             self.assertGreaterEqual(new_dist.get(wc, 0), 10, f"新增词中 {wc} 少于 10 条")
 
     def test_two_char_priority(self) -> None:
@@ -577,7 +609,7 @@ class TestV3BuildDeterminismAndStorage(_SeedCase):
             self.assertEqual(norm["category"], raw["category"])
             self.assertEqual(norm["word"], raw["word"])
         self.assertEqual(dict(Counter(e["category"] for e in normalized)), dict(seed.lexicon_counts()))
-        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", "3.0.0"), "4.0.0")
+        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", "3.0.0"), "4.1.0")
         self.assertEqual(storage.DEFAULT_LEXICON_VERSION, seed.DEFAULT_LEXICON_VERSION)
 
 
