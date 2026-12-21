@@ -8,10 +8,14 @@ import type {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status = 0) {
+  code?: string;
+  revision?: number;
+  constructor(message: string, status = 0, details?: { code?: string; revision?: number }) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = details?.code;
+    this.revision = details?.revision;
   }
 }
 
@@ -38,17 +42,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!response.ok) {
+    const shape =
+      data && typeof data === 'object' ? (data as { error?: unknown; code?: unknown; revision?: unknown }) : null;
     const message =
-      (data && typeof data === 'object' && 'error' in data && typeof (data as { error?: unknown }).error === 'string'
-        ? (data as { error: string }).error
-        : null) ?? `请求未能完成（HTTP ${response.status}）`;
-    throw new ApiError(message, response.status);
+      (shape && typeof shape.error === 'string' ? shape.error : null) ??
+      `请求未能完成（HTTP ${response.status}）`;
+    throw new ApiError(message, response.status, {
+      code: shape && typeof shape.code === 'string' ? shape.code : undefined,
+      revision: shape && typeof shape.revision === 'number' ? shape.revision : undefined,
+    });
   }
   return data as T;
 }
 
 function jsonBody(value: unknown): string {
   return JSON.stringify(value);
+}
+
+/** 所有写请求都必须携带读取时的 revision，防止覆盖其他窗口/标签页的已确认修改。 */
+function ifMatch(revision: number): Record<string, string> {
+  return { 'If-Match': `"${revision}"` };
+}
+
+export interface Revisioned {
+  revision: number;
 }
 
 export const api = {
@@ -60,41 +77,45 @@ export const api = {
     return request('/api/bootstrap');
   },
 
-  async saveProject(project: Project): Promise<Project> {
-    const data = await request<{ project: Project }>('/api/project', {
+  saveProject(project: Project, revision: number): Promise<{ project: Project } & Revisioned> {
+    return request('/api/project', {
       method: 'PUT',
+      headers: ifMatch(revision),
       body: jsonBody(project),
     });
-    return data.project;
   },
 
-  async saveLexicon(entries: LexiconEntry[]): Promise<LexiconEntry[]> {
-    const data = await request<{ lexicon: LexiconEntry[] }>('/api/lexicon', {
+  saveLexicon(entries: LexiconEntry[], revision: number): Promise<{ lexicon: LexiconEntry[] } & Revisioned> {
+    return request('/api/lexicon', {
       method: 'PUT',
+      headers: ifMatch(revision),
       body: jsonBody({ entries }),
     });
-    return data.lexicon;
   },
 
-  async resetLexicon(): Promise<LexiconEntry[]> {
-    const data = await request<{ lexicon: LexiconEntry[] }>('/api/lexicon/reset', {
+  resetLexicon(revision: number): Promise<{ lexicon: LexiconEntry[] } & Revisioned> {
+    return request('/api/lexicon/reset', {
       method: 'POST',
+      headers: ifMatch(revision),
       body: jsonBody({}),
     });
-    return data.lexicon;
   },
 
-  async loadDemo(): Promise<Project> {
-    const data = await request<{ project: Project }>('/api/demo', {
+  loadDemo(revision: number): Promise<{ project: Project } & Revisioned> {
+    return request('/api/demo', {
       method: 'POST',
+      headers: ifMatch(revision),
       body: jsonBody({}),
     });
-    return data.project;
   },
 
-  async check(project: Project): Promise<{ report: Report; project: Project; reports: ReportSummary[] }> {
+  check(
+    project: Project,
+    revision: number,
+  ): Promise<{ report: Report; project: Project; reports: ReportSummary[] } & Revisioned> {
     return request('/api/check', {
       method: 'POST',
+      headers: ifMatch(revision),
       body: jsonBody({ project }),
     });
   },
@@ -109,10 +130,10 @@ export const api = {
     return data.report;
   },
 
-  async deleteReport(id: string): Promise<ReportSummary[]> {
-    const data = await request<{ ok: boolean; reports: ReportSummary[] }>(
+  async deleteReport(id: string, revision: number): Promise<ReportSummary[]> {
+    const data = await request<{ ok: boolean; reports: ReportSummary[] } & Revisioned>(
       `/api/reports/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
+      { method: 'DELETE', headers: ifMatch(revision) },
     );
     return data.reports;
   },
@@ -124,10 +145,12 @@ export const api = {
    */
   async deleteReports(
     ids: string[],
+    revision: number,
     options?: { keepalive?: boolean },
-  ): Promise<{ deleted: number; deletedIds: string[]; reports: ReportSummary[] }> {
+  ): Promise<{ deleted: number; deletedIds: string[]; reports: ReportSummary[] } & Revisioned> {
     return request('/api/reports/bulk-delete', {
       method: 'POST',
+      headers: ifMatch(revision),
       body: jsonBody({ ids }),
       keepalive: options?.keepalive === true,
     });

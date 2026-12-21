@@ -12,7 +12,7 @@ import {
   RefreshCw,
   ScrollText,
 } from 'lucide-react';
-import { useApp, type AppView } from './lib/app-context';
+import { ToastViewport, useApp, type AppView } from './lib/app-context';
 import { VIEW_META } from './lib/constants';
 import { api } from './lib/api';
 import { todayLabel } from './lib/utils';
@@ -38,27 +38,44 @@ const NAV_ENTRIES: NavEntry[] = [
 ];
 
 function SaveIndicator() {
-  const { saveState } = useApp();
+  const { saveState, reload } = useApp();
   if (saveState === 'saving') {
     return (
       <span className="topbar__save" aria-live="polite">
         <LoaderCircle size={13} className="spin" aria-hidden="true" />
-        正在保存…
+        <span className="topbar__save-label">正在保存…</span>
       </span>
     );
   }
   if (saveState === 'error') {
     return (
-      <span className="topbar__save is-error" role="alert">
+      <span
+        className="topbar__save is-error"
+        role="alert"
+        title="保存失败，请检查本地服务是否仍在运行"
+      >
         <AlertTriangle size={13} aria-hidden="true" />
-        保存失败，请检查本地服务
+        <span className="topbar__save-label">保存失败，请检查服务</span>
       </span>
+    );
+  }
+  if (saveState === 'conflict') {
+    return (
+      <button
+        type="button"
+        className="topbar__save is-error topbar__save--action"
+        onClick={() => { void reload(); }}
+        title="另一个窗口或标签页已修改数据，点击重新载入最新版本"
+      >
+        <AlertTriangle size={13} aria-hidden="true" />
+        <span className="topbar__save-label">保存冲突 · 重新载入</span>
+      </button>
     );
   }
   return (
     <span className="topbar__save is-saved" aria-live="polite">
       <CheckCircle2 size={13} aria-hidden="true" />
-      已自动保存到本地
+      <span className="topbar__save-label">已自动保存到本地</span>
     </span>
   );
 }

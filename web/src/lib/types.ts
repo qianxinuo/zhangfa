@@ -627,4 +627,6 @@ export interface BootstrapData {
 
 export interface ApiErrorShape {
   error?: string;
+  code?: string;
+  revision?: number;
 }
