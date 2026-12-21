@@ -405,6 +405,14 @@ EUROPEANIZED_METHOD_NOTE = (
     "欧化句式校验为启发式规则提醒：检测到的是可疑句式，需人工复核，不替代语法分析；"
     "段落/偏移可定位到原句（偏移相对该段 text），请结合语境决定是否改写。"
 )
+# 4.1.0（ENG-02/04）：五类启发式分两档置信度——
+#   high：长定语前置 / 的·地·得 连用 / 万能动词 / ……之一 → 命中 1–4 处记 warn、≥5 处记 fail；
+#   low ：当……时 → 只作低置信度风格提示，不计入 fail 判定、不计分。
+# allowInformal 只影响提示的展示方式，不改变状态、判定线与得分。
+EUROPEANIZED_LOW_CONFIDENCE_KEYS: tuple[str, ...] = ("dang_shi",)
+EUROPEANIZED_LOW_CONFIDENCE_SUGGESTION = (
+    "先人工复核：若语境确实偏书面，可删去“当”，或改为“在……的时候 / ……时”；自然的时间表达可保留。"
+)
 
 _EURO_BOUNDARY = set("，。！？；：、\n,.!?;:…—") | set("“”「」『』\"'（）()《》〈〉【】[]")
 
@@ -431,8 +439,8 @@ _DE_ACTION_VERBS: tuple[str, ...] = (
     "看", "望", "走", "跑", "跳", "站", "坐",
 )
 _DE_COMPLEMENTS: tuple[str, ...] = (
-    "喘不过气", "说不出", "不得了", "起来", "下去", "一样", "非常", "要命", "厉害",
-    "很", "不", "直", "都", "连", "像", "似",
+    "喘不过气", "上气不接下气", "说不出", "不得了", "起来", "下去", "一样", "非常", "要命", "厉害",
+    "很", "不行", "不成", "不住", "要死", "够呛", "过分", "离谱",
 )
 _DE_STATE_WORDS: tuple[str, ...] = (
     "高兴", "激动", "兴奋", "紧张", "害怕", "委屈", "难过", "开心", "快乐",
@@ -446,15 +454,32 @@ def _alt_re(words: Sequence[str]) -> str:
     return "|".join(re.escape(word) for word in sorted(words, key=lambda w: (-len(w), words.index(w))))
 
 
-_DE_ADV_RE = re.compile(f"(?:{_alt_re(_DE_ADVERBS)})的(?=[\u4e00-\u9fff])")
-_DE_EMOTION_ACTION_RE = re.compile(f"(?:{_alt_re(_DE_EMOTIONS)})的(?:{_alt_re(_DE_ACTION_VERBS)})")
+# 4.1.0（ENG-02）：“的→地/得”只在后面确实接动作/状态谓词时才成立。
+# “淡淡的香水味”“轻轻的脚步声”“微微的笑容”里的“的”是正常定语，不能误报。
+# 单字“笑/哭”后接“容/声/意/脸…”时是名词（笑容、哭声），同样不算动作。
+_DE_VERB_NEXT = (
+    r"(?:笑(?!容|声|意|脸|颜|话|眯|窝|纹)|哭(?!声|腔|脸|泣)|"
+    r"[看望盯瞥瞪瞟扫说问答喊叫走跑跳站坐躺蹲跪冲飞扑握抓拍推拉扯扔放拿提举伸缩退靠停想摸碰戳踢咬咽喘颤抖垂晃撇抿咧哼嗤叹皱转回抬低摇点关开按敲撕拆洗擦抹搂牵挽扶托捧端捏揉搓捂掩堵挡躲闪挪爬滚翻跃踏踩])"
+)
+_DE_ACTION_RE = re.compile(
+    f"(?:{_alt_re([v for v in _DE_ACTION_VERBS if v not in ('笑', '哭')])}|笑(?!容|声|意|脸|颜|话|眯|窝|纹)|哭(?!声|腔|脸|泣))"
+)
+
+_DE_ADV_RE = re.compile(f"(?:{_alt_re(_DE_ADVERBS)})的(?={_DE_VERB_NEXT})")
+_DE_EMOTION_ACTION_RE = re.compile(f"(?:{_alt_re(_DE_EMOTIONS)})的(?:{_DE_ACTION_RE.pattern})")
 _DE_STATE_COMPLEMENT_RE = re.compile(f"(?:{_alt_re(_DE_STATE_WORDS)})的(?:{_alt_re(_DE_COMPLEMENTS)})")
+# 4.1.0（ENG-02）：这些固定词里的“的”不算“的”字堆叠（“他的目的很明确”等）。
+_DE_FIXED_WORDS: tuple[str, ...] = (
+    "的的确确", "有的放矢", "无的放矢", "众矢之的", "一语中的",
+    "有的人", "有的", "目的", "的确", "的士", "标的", "的哥", "打的",
+)
+_DE_FIXED_DE_RE = re.compile(_alt_re(_DE_FIXED_WORDS))
 
 # 当……时（排除 当初/当时/当然 等固定词与 相当/应当 等误匹配）
 _DANG_SHI_RE = re.compile(
     r"(?<![相适应当恰充担上妥稳理必敢勾])(?:每|正)?当"
-    r"(?!初|然|时|天|年|晚|真|下|中|心|作|做|众|面|班|值|务|即|场|日|月|周|夜|成|选|上|铺|其)"
-    r"[^。！？!?；;\n]{2,32}?(?:之)?时"
+    r"(?!初|然|时|天(?!气)|年|晚|真|下|中|心|作|做|众|面|班|值|务|即|场|日|月|周|夜|成|选|上|铺|其)"
+    r"[^。！？!?；;\n]{2,32}?(?:之)?时(?!候)"
 )
 
 # 万能动词 + 抽象名词
@@ -475,6 +500,7 @@ _EMPTY_VERB_RE = re.compile(
 
 # ……之一（排除 三分之一/十分之一/百分之一 等分数）
 _ZHI_YI_FRACTION_RE = re.compile(r"^[零〇一二三四五六七八九十百千万亿两0-9]+分?$")
+_ZHI_YI_FRACTION_TAIL_RE = re.compile(r"[零〇一二三四五六七八九十百千万亿两0-9]+分$")
 
 # 非正式表达启发式
 _INFORMAL_PARTICLES: tuple[str, ...] = tuple("啊呀吧呢嘛哦啦咯呐呗哈嗯唉咦哼嘿呵哟喂嗨嘘哇呜呃唔噢喔")
@@ -486,8 +512,8 @@ _INFORMAL_PUNCT_RE = re.compile(r"…+|—+|\.{3,}")
 
 # ---- 引号 / 标点 -----------------------------------------------------------
 
-_QUOTE_OPEN = {"“": "”", "「": "」", "『": "』"}
-_QUOTE_CLOSE = {"”": "“", "」": "「", "』": "『"}
+_QUOTE_OPEN = {"“": "”", "「": "」", "『": "』", "‘": "’"}
+_QUOTE_CLOSE = {"”": "“", "」": "「", "』": "『", "’": "‘"}
 _SENTENCE_ENDS = set("。！？!?…")
 _CLAUSE_DELIMS = set("。！？!?；;，,、：:")
 _TRAILING_CLOSERS = "”」』\""
@@ -1699,7 +1725,7 @@ def _build_repetition(
     elif not any(scope["evaluated"] for scope in scopes):
         share_status = "pass"
         class_brief = "、".join(
-            f"{word_class} {class_totals[word_class]} 次" for word_class in VALID_WORD_CLASSES
+            f"{word_class} {class_totals[word_class]} 次" for word_class in BUILTIN_WORD_CLASSES
         )
         share_detail = (
             f"单类词频占比上限 {share_limit}%：各类命中均不足 4 次，未触发"
@@ -1823,6 +1849,9 @@ def _scan_de_chain(text: str) -> list[dict]:
 
     for match in _DE_ADJACENT_RE.finditer(text):
         pair = match.group(0)
+        # 4.1.0（ENG-02）：“的的确确 / 目的的确”里的“的的”属固定搭配，不是重复。
+        if pair == "的的" and text[match.start() : match.start() + 3] == "的的确":
+            continue
         add(
             match.start(),
             match.end(),
@@ -1830,7 +1859,10 @@ def _scan_de_chain(text: str) -> list[dict]:
         )
     for sentence in _DE_SENTENCE_RE.finditer(text):
         value = sentence.group(0)
-        count = value.count("的")
+        # 4.1.0（ENG-02）：统计前先扣除固定词里的“的”（目的 / 有的 / 的确 / 的士 …），
+        # 避免“他的目的……，他的目的……”这类正常句子被整句判成“的”字堆叠。
+        fixed = sum(match.group(0).count("的") for match in _DE_FIXED_DE_RE.finditer(value))
+        count = value.count("的") - fixed
         if count >= 4:
             add(
                 sentence.start(),
@@ -1862,10 +1894,14 @@ def _scan_dang_shi(text: str) -> list[dict]:
     out: list[dict] = []
     for match in _DANG_SHI_RE.finditer(text):
         fragment = match.group(0)
+        # 4.1.0（ENG-02/04）：以下都是自然中文，直接排除，不再算作欧化命中：
+        #   “每当……时 / 正当……时”是自然的时间连接；“当……的时候”是口语常用框架；
+        #   “当机立断”是成语。
         if fragment.startswith("每当") or fragment.startswith("正当"):
-            note = "“每当 / 正当……时”属自然用法，可保留；若句子偏长，可改为“……时”让句子更利落。"
-        else:
-            note = "“当……时”偏欧化：可删去“当”，或改为“在……的时候 / ……时”。"
+            continue
+        if fragment.startswith("当机立断") or fragment.endswith("的时候") or "的时候" in fragment:
+            continue
+        note = "低置信度提示：“当……时”偏书面；若语境确实书面化，可删去“当”或改为“在……的时候 / ……时”。自然的时间表达可保留。"
         out.append(
             {"start": match.start(), "end": match.end(), "text": fragment, "note": note}
         )
@@ -1877,6 +1913,13 @@ def _scan_empty_verb(text: str) -> list[dict]:
     nouns_by_len = sorted(_EMPTY_NOUNS, key=lambda word: (-len(word), _EMPTY_NOUNS.index(word)))
     for match in _EMPTY_VERB_RE.finditer(text):
         fragment = match.group(0)
+        # 4.1.0（ENG-02）：“工作坊 / 工作室 / 工作台…”是场所名词，不是“进行 + 工作”。
+        if (
+            fragment.endswith("工作")
+            and match.end() < len(text)
+            and text[match.end()] in "坊室台面间站证餐服量组队"
+        ):
+            continue
         verb = next((v for v in _EMPTY_VERBS if fragment.startswith(v)), _EMPTY_VERBS[0])
         noun = next((n for n in nouns_by_len if fragment.endswith(n)), "")
         out.append(
@@ -1905,7 +1948,8 @@ def _scan_zhi_yi(text: str) -> list[dict]:
             count += 1
         if count == 0:
             continue
-        if _ZHI_YI_FRACTION_RE.match(text[start:index]):
+        # 4.1.0（ENG-02）：三分之一 / 十分之一 / 百分之一 等分数不是“……之一”句式。
+        if _ZHI_YI_FRACTION_RE.match(text[start:index]) or _ZHI_YI_FRACTION_TAIL_RE.search(text[start:index]):
             continue
         fragment = text[start : index + 2]
         out.append(
@@ -1929,12 +1973,22 @@ _EUROPEANIZED_SCANNERS = {
 
 
 def _build_europeanized(paragraphs: Sequence[str], allow_informal: bool) -> dict:
-    """C3 欧化句式：五类启发式提醒；允许非正式表达时仅提示、不计分。"""
+    """C3 欧化句式（4.1.0）：启发式风格校验，按高置信度命中数判定。
+
+    - 高置信度（长定语 / 的·地·得 / 万能动词 / ……之一）命中 1–4 处 → 检查记为 warn（提醒）；
+      命中 ≥5 处 → fail（未通过，保持原判定线）。
+    - 低置信度（当……时）只作提示，永不计 fail。
+    - allowInformal 只改变提示的展示方式（高置信度 issue 的 warning / info 与说明文字），
+      不改变命中数、检查状态与得分。
+    """
     patterns: list[dict] = []
     total = 0
+    high_total = 0
+    low_total = 0
     for spec in EUROPEANIZED_PATTERNS:
         key = spec["key"]
         scanner = _EUROPEANIZED_SCANNERS[key]
+        low_confidence = key in EUROPEANIZED_LOW_CONFIDENCE_KEYS
         occurrences: list[dict] = []
         for p_idx, text in enumerate(paragraphs):
             for item in scanner(text):
@@ -1949,20 +2003,30 @@ def _build_europeanized(paragraphs: Sequence[str], allow_informal: bool) -> dict
                         "end": end,
                         "text": text[start:end],
                         "note": item["note"],
+                        "confidence": "low" if low_confidence else "high",
                     }
                 )
         occurrences.sort(key=lambda item: (item["paragraphIndex"], item["start"], item["end"]))
         count = len(occurrences)
+        high_count = 0 if low_confidence else count
+        low_count = count if low_confidence else 0
         total += count
+        high_total += high_count
+        low_total += low_count
         patterns.append(
             {
                 "key": key,
                 "label": spec["label"],
                 "description": spec["description"],
-                "status": "pass" if count == 0 else "warn",
+                "confidence": "low" if low_confidence else "high",
+                "status": "warn" if high_count else "pass",
                 "count": count,
+                "highCount": high_count,
+                "lowCount": low_count,
                 "occurrences": occurrences,
-                "suggestion": spec["suggestion"],
+                "suggestion": (
+                    EUROPEANIZED_LOW_CONFIDENCE_SUGGESTION if low_confidence else spec["suggestion"]
+                ),
             }
         )
     if total == 0:
@@ -1970,18 +2034,27 @@ def _build_europeanized(paragraphs: Sequence[str], allow_informal: bool) -> dict
     else:
         parts = [f"{pattern['label']} {pattern['count']}" for pattern in patterns if pattern["count"] > 0]
         detail = f"检出 {total} 处：{'、'.join(parts)}"
-        detail += "（已允许非正式表达：仅提示不计分）。" if allow_informal else "。"
-    if total == 0 or allow_informal:
-        status = "pass"
-    elif total >= 5:
-        status = "fail"
-    else:
-        status = "warn"
+        if low_total:
+            detail += f"；其中低置信度提示 {low_total} 处，仅提示、不计分"
+            if high_total == 0:
+                detail += "，本次校验按通过处理"
+        detail += "。"
+        if high_total >= 5:
+            detail += "高置信度命中 5 处及以上，本次校验记未通过。"
+        if allow_informal:
+            if high_total:
+                detail += "当前已允许非正式表达：高置信度问题降为提示展示，不改变校验结论与得分。"
+            else:
+                detail += "当前已允许非正式表达：风格提示仅作展示，不改变校验结论。"
+    status = "fail" if high_total >= 5 else ("warn" if high_total > 0 else "pass")
     return {
         "enabled": True,
-        "penalized": not allow_informal,
+        "penalized": high_total > 0,
+        "allowInformal": allow_informal,
         "status": status,
         "total": total,
+        "highTotal": high_total,
+        "lowTotal": low_total,
         "patterns": patterns,
         "detail": detail,
         "methodNote": EUROPEANIZED_METHOD_NOTE,
@@ -1990,11 +2063,12 @@ def _build_europeanized(paragraphs: Sequence[str], allow_informal: bool) -> dict
 
 _INFORMAL_ALLOWED_NOTE = (
     "已允许非正式表达：口语化、省略主语、语气词 / 口头禅与适度松散的结构不视为失范；"
-    "欧化句式仅作风格提示、不计分。对话要素、角色名标注、纯对话等硬性设置仍照常检查。"
+    "欧化句式仍按启发式规则提示（高置信度命中 1–4 处计提醒、≥5 处判未通过，低置信度仅提示）。"
+    "对话要素、角色名标注、纯对话等硬性设置仍照常检查。"
 )
 _INFORMAL_STRICT_NOTE = (
     "当前按正式书面语口径检查：口语化、省略主语、语气词 / 口头禅与松散结构会被纳入风格提醒；"
-    "若写轻小说 / 网文口语，可在工作台开启「允许非正式表达」，欧化句式将仅作风格提示、不计分。"
+    "若写轻小说 / 网文口语，可在工作台开启「允许非正式表达」，口语风格将只作提示、不计失范。"
 )
 _INFORMAL_SUGGESTIONS_ALLOWED: tuple[str, ...] = (
     "省略主语时，确保上句的主语可以明确追溯；场景或人物切换后第一次出现要写出名字。",
@@ -2003,11 +2077,59 @@ _INFORMAL_SUGGESTIONS_ALLOWED: tuple[str, ...] = (
     "语气词、省略号点到为止：一段内反复出现会削弱节奏，可在定稿时删去一半。",
 )
 _INFORMAL_SUGGESTIONS_STRICT: tuple[str, ...] = (
-    "当前按正式书面语口径：若这是轻小说 / 网文口语，可在工作台开启「允许非正式表达」，欧化句式将只作提示、不计分。",
+    "当前按正式书面语口径：若这是轻小说 / 网文口语，可在工作台开启「允许非正式表达」，口语风格将只作提示、不计失范。",
     "不开宽松口径时，尽量少用语气词、口头禅与省略号，把情绪落到动作、神态与具体台词上。",
     "长定语和“当……时”等书面套式可拆成短句；口语化内容改写后，仍要保证对话要素、角色名与纯对话设置通过。",
     "无论是否允许非正式表达，对话要素配比、角色名标注与纯对话等硬性设置都照常检查。",
 )
+
+
+def _quotes_balanced(fragment: str) -> bool:
+    """粗检引号是否配平（小句级示例截取时避免半截引号）。"""
+    if fragment.count('"') % 2:
+        return False
+    for opener, closer in _QUOTE_OPEN.items():
+        if fragment.count(opener) != fragment.count(closer):
+            return False
+    return True
+
+
+def _sentence_excerpt(text: str, position: int, limit: int = 26) -> str:
+    """按句子 / 引号边界取包含 position 的示例（DOC-02：不截半句、不截断引号）。"""
+    pairs = _find_quote_pairs(text)
+    spans = _split_sentences(text, pairs)
+    s, e = 0, len(text)
+    for sp_s, sp_e in spans:
+        if sp_s <= position < sp_e:
+            s, e = sp_s, sp_e
+            break
+    sentence = text[s:e].strip()
+    if not sentence:
+        return ""
+    if len(sentence) <= limit:
+        return sentence
+    # 命中落在引号内：优先保留整段引号（引号必闭合）；引号本身过长时在引号内截断并补闭合引号
+    for q0, q1 in pairs:
+        if s <= q0 <= position <= q1 < e:
+            quoted = text[q0 : q1 + 1]
+            if len(quoted) <= limit:
+                return quoted
+            inner = quoted[1:-1].strip()
+            room = max(1, limit - 2)
+            if len(inner) <= room:
+                return quoted
+            return quoted[0] + inner[: room - 1].rstrip() + "…" + quoted[-1]
+    # 命中不在引号内：取包含命中的小句（保留句读）；小句引号不配平时退回整句截断
+    rel = position - s
+    for c_start, c_end in _split_clauses(sentence):
+        if c_start <= rel < c_end:
+            clause = sentence[c_start:c_end].strip()
+            if clause and _quotes_balanced(clause):
+                if len(clause) <= limit:
+                    return clause
+                return _clip(clause, limit)
+            break
+    return _clip(sentence, limit)
 
 
 def _examples_from_positions(
@@ -2016,7 +2138,7 @@ def _examples_from_positions(
     examples: list[str] = []
     for p_idx, start, end in positions:
         text = paragraphs[p_idx]
-        snippet = _clip(text[max(0, start - 8) : min(len(text), end + 8)].strip(), limit)
+        snippet = _sentence_excerpt(text, start, limit)
         if snippet and snippet not in examples:
             examples.append(snippet)
         if len(examples) >= 2:
@@ -2080,22 +2202,52 @@ def _build_informal(paragraphs: Sequence[str], allow_informal: bool) -> dict:
 # ---------------------------------------------------------------------------
 
 # 疑问：问号或疑问词；否定：常见否定字（启发式，仅对白口语语感分类，需人工复核）。
-_QUESTION_RE = re.compile(r"[?？]|吗|呢|是否|为何|怎么|难道|谁|哪里|什么|多少|么(?=[。！!…\s]?$)")
+# 4.1.0（ENG-05）：先看标点（?？/!！）与句末语气词，再做疑问词/否定词面判断，并先剔除
+# “什么也/谁也/怎么也/无论怎样/不错/别人/未来”等固定搭配，避免陈述句被误判。
+_QUESTION_RE = re.compile(
+    r"[?？]|是否|为何|怎么|难道|谁|哪里|哪儿|哪个|哪些|哪样|什么|多少|怎样|如何|"
+    r"(?:吗|呢|么)(?![\u4e00-\u9fff])"
+)
+_CONCESSIVE_CLAUSE_RE = re.compile(r"(?:无论|不论|不管|任凭)[^，。！？；,.!?;…]*")
+_FALSE_QUESTION_RE = re.compile(
+    r"什么[也都]|谁[也都]|哪[里儿]?[也都]|怎么[也都]|怎样[也都]|如何[也都]|多少[也都]"
+)
 _NEGATION_RE = re.compile(r"[不没别未莫勿无]")
+_FALSE_NEGATION_RE = re.compile(
+    r"不错|别人|别的|别处|别样|别致|别具|特别|分别|告别|类别|差别|个别|性别|级别|识别|区别|辨别|"
+    r"别离|别墅|别名|别称|别院|别馆|未来|未然|未央|未几|未卜|"
+    r"无论|不论|不管|无比|无数|无疑|无奈|无辜|无愧|无穷|无尽|无双|无际|无垠|无形|无声|无聊|无知|"
+    r"无能|无常|无赖|无妨|无关|无所谓|无意识|无忧无虑|无精打采|无动于衷|无可奈何|无所事事|"
+    r"无边|无时无刻|无独有偶|无微不至|无影无踪|无缘无故|无拘无束|无穷无尽|无休无止|无依无靠|"
+    r"无亲无故|无牵无挂|无缘|无影无形|无从|无需|无须|"
+    r"莫名|莫大|莫非|莫过于|没准|没错|没奈何"
+)
+
+
+def _is_question_speech(text: str) -> bool:
+    """疑问判断：先剔除让步/周遍性固定搭配，再看问号与疑问词。"""
+    cleaned = _CONCESSIVE_CLAUSE_RE.sub("", text)
+    cleaned = _FALSE_QUESTION_RE.sub("", cleaned)
+    return bool(_QUESTION_RE.search(cleaned))
+
+
+def _is_negation_speech(text: str) -> bool:
+    """否定判断：先剔除“不错/别人/未来/无论”等含否定字的固定词。"""
+    return bool(_NEGATION_RE.search(_FALSE_NEGATION_RE.sub("", text)))
 
 
 def _resolve_speech_act(attr_hits: Sequence[dict], content: str) -> tuple[str, str]:
-    """言语行为：归属区言语动词 → 标点/疑问词 → 默认肯定。"""
+    """言语行为：归属区言语动词 → 标点/句末语气词 → 疑问词 → 感叹 → 否定 → 默认肯定。"""
     for hit in sorted(attr_hits, key=lambda item: (item["start"], item["end"])):
         act = hit.get("speechAct")
         if act in VALID_SPEECH_ACTS:
             return act, "verb"
     text = content or ""
-    if _QUESTION_RE.search(text):
+    if _is_question_speech(text):
         return "疑问", "punctuation"
     if "!" in text or "！" in text:
         return "感叹", "punctuation"
-    if _NEGATION_RE.search(text):
+    if _is_negation_speech(text):
         return "否定", "punctuation"
     return "肯定", "default"
 
@@ -3386,20 +3538,33 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
             f"将部分「{item['word']}」替换为近义表达（如 {alternatives}），避免同一叙事词反复出现。",
         )
 
-    # C3：欧化句式（5 类启发式；允许非正式表达时仅作 info 提示、不计分）
+    # C3：欧化句式（4.1.0：高置信度 1–4 处 warn、≥5 处 fail；低置信度仅 info，不计 fail、不计分）
     for pattern in europeanized["patterns"]:
         if pattern["count"] <= 0:
             continue
         first = pattern["occurrences"][0]
+        low_count = int(pattern.get("lowCount", 0))
+        high_count = int(pattern.get("highCount", pattern["count"]))
         examples = "；".join(f"「{occ['text']}」" for occ in pattern["occurrences"][:2])
-        detail = (
-            f"{pattern['description']} 共检出 {pattern['count']} 处，例句：{examples}。"
-            + ("当前已允许非正式表达：仅作风格提示，不计分。" if allow_informal else "启发式规则，需结合语境人工复核。")
-        )
+        detail = f"{pattern['description']} 共检出 {pattern['count']} 处，例句：{examples}。"
+        if high_count <= 0:
+            detail += f"低置信度提示（{low_count} 处）：仅提示、不计分，请人工复核；自然的时间表达可保留。"
+            if allow_informal:
+                detail += "当前已允许非正式表达：风格提示仅作展示，不改变校验结论。"
+            severity = "info"
+            title = f"欧化风格提示（低置信度）：{pattern['label']}（{pattern['count']} 处）"
+        else:
+            detail += (
+                "当前已允许非正式表达：高置信度问题降为提示展示，不改变校验结论与得分。"
+                if allow_informal
+                else "启发式提醒：需结合语境人工复核；高置信度命中合计 1–4 处计提醒（warn）、≥5 处判未通过（fail）。"
+            )
+            severity = "info" if allow_informal else "warning"
+            title = f"欧化句式：{pattern['label']}（{pattern['count']} 处）"
         add_issue(
-            "info" if allow_informal else "warning",
+            severity,
             f"europeanized_{pattern['key']}",
-            f"欧化句式：{pattern['label']}（{pattern['count']} 处）",
+            title,
             detail,
             pattern["suggestion"],
             excerpt=first["text"],
