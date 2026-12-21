@@ -479,12 +479,14 @@ function Invoke-ExeSmokeTest {
             $boot.project | Add-Member -NotePropertyName article -NotePropertyValue '他说：“今天天气不错，我们一起去公园吧。”她笑了笑，说：“好啊！”' -Force
         }
         $checkJson = @{ project = $boot.project } | ConvertTo-Json -Depth 40 -Compress
-        $checkRes = Invoke-RestMethod -Uri "$base/api/check" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($checkJson)) -TimeoutSec 30
+        # v1.0.1 起所有变更端点都要带 If-Match（取自 bootstrap 的 revision）。
+        $checkHeaders = @{ 'If-Match' = '"' + [string]$boot.revision + '"' }
+        $checkRes = Invoke-RestMethod -Uri "$base/api/check" -Method Post -Headers $checkHeaders -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($checkJson)) -TimeoutSec 30
         if (-not $checkRes.report -or -not $checkRes.report.id) { throw '/api/check 未返回带 id 的审校报告。' }
         $expJson = @{ reportId = $checkRes.report.id; format = 'md' } | ConvertTo-Json -Compress
         $expRes = Invoke-RestMethod -Uri "$base/api/export" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($expJson)) -TimeoutSec 30
         if (-not $expRes.path -or -not (Test-Path -LiteralPath $expRes.path)) { throw '/api/export 未生成导出文件。' }
-        Write-Host ("  /api/check   ok（report={0}，issues={1}）" -f $checkRes.report.id, @($checkRes.report.issues).Count) -ForegroundColor Green
+        Write-Host ("  /api/check   ok（report={0}，issues={1}，revision={2}）" -f $checkRes.report.id, @($checkRes.report.issues).Count, $checkRes.revision) -ForegroundColor Green
         Write-Host ("  /api/export  ok（{0}）" -f (Split-Path -Leaf $expRes.path)) -ForegroundColor Green
     } finally {
         if ($proc -and -not $proc.HasExited) {
