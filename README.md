@@ -11,7 +11,7 @@
 
 > 文章千古事，得失寸心知。 —— 杜甫《偶题》
 
-**当前版本**：应用 `1.1.0` · 引擎 `4.2.0` · 词库 `4.1.0`（7 库 / 2,378 条）· 数据格式 `v1`。本轮 W3 + W4 修复见 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md)，实施与验证见 [docs/V1.1.0_IMPLEMENTATION_REPORT.md](docs/V1.1.0_IMPLEMENTATION_REPORT.md)；v1.0.1 的安全 / 并发 / 引擎 / UI 修复见 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md)。
+**当前版本**：应用 `1.2.0` · 引擎 `4.2.0` · 词库 `4.2.0`（7 库 / 2,553 条）· 数据格式 `v1`。v1.2.0 是词库增补，见 [docs/V1.2.0_LEXICON_REPORT.md](docs/V1.2.0_LEXICON_REPORT.md)；v1.1.0 的 W3 + W4 修复见 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md) 与 [docs/V1.1.0_IMPLEMENTATION_REPORT.md](docs/V1.1.0_IMPLEMENTATION_REPORT.md)；v1.0.1 的安全 / 并发 / 引擎 / UI 修复见 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md)。
 
 ![章法工作台](docs/screenshots/v4-workbench-default.png)
 
@@ -51,24 +51,24 @@
 - **七区工作台**：主要对话人物、叙事要素配比、角色与场景倾向、词性占比、行文规矩、用词复用、句式多样性。
 - **九区报告**：总评、配比对照、语言校验、角色与场景倾向、角色与规则、标签与极性、标注正文、问题与建议、AI 提示词。
 - **六项语言校验**：词性占比、单类词频占比、单词重复次数、欧化句式、角色与场景倾向、句式多样性（含句首锚点）。
-- **七库词库**：情感、动作、神态表情、心理状态、外貌描写、场景、比喻 / 意象，共 2,378 条（4.1.0 清退 62 个场景库词条）；支持五级极性、语境敏感、复合动作、言语行为与自拟词条。
+- **七库词库**：情感、动作、神态表情、心理状态、外貌描写、场景、比喻 / 意象，共 **2,553 条**（4.2.0 在 4.1.0 的 2,378 条基础上新增 175 条常用叙事词与短语；4.1.0 清退 62 个场景泛词）；支持五级极性、语境敏感、复合动作、言语行为与自拟词条。
 
 它离线运行在 `127.0.0.1`，不登录、不联网、不上传稿件；数据只写在本机数据目录。**AI 只是可选的最后一步**：报告里会生成一段包含规则、命中与问题位置的提示词，由你主动复制给任意外部 AI。
 
-详细规则、默认值、算法口径与迁移说明见完整手册：[docs/USER_GUIDE.md](docs/USER_GUIDE.md)。v1.0.0 基线契约见 [V4_CONTRACT.md](V4_CONTRACT.md)；**现行** v1.1.0 行为（`If-Match`、单实例、数据校验、引擎 4.2.0、W3/W4 界面与报告）以 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md) 为准；v1.0.1 的历史增量见 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md)。
+详细规则、默认值、算法口径与迁移说明见完整手册：[docs/USER_GUIDE.md](docs/USER_GUIDE.md)。v1.0.0 基线契约见 [V4_CONTRACT.md](V4_CONTRACT.md)；**现行** v1.1.0 行为（`If-Match`、单实例、数据校验、引擎 4.2.0、W3/W4 界面与报告）以 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md) 为准；v1.2.0 的词库增补（2,553 条 / 4.2.0，引擎与 API 不变）见 [docs/V1.2.0_LEXICON_REPORT.md](docs/V1.2.0_LEXICON_REPORT.md)；v1.0.1 的历史增量见 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md)。
 
 ## 功能亮点
 
 - **本地优先、开箱即用**：Windows 发布包是单文件自解压程序，双击启动本地服务并用 Edge 应用窗口打开；不会向任何服务器发请求，不需要账号或 API Key。
-- **规矩先于打分**：七区全部可视化可调。例：对话 55% / 旁白 15% / 动作 12% / 情态 8% / 场景 10%；角色与场景各有独立的「正 / 中 / 负」目标；词性占比 25/55/20，中性始终计入；复用与句式各自有开关和上下限。
+- **规矩先于打分**：七区全部可视化可调。当前默认配比为对话 55% / 旁白 15% / 动作 15% / 情态 6% / 场景 9%；角色与场景各有独立的「正 / 中 / 负」目标；词性占比 25/55/20，中性始终计入；复用与句式各自有开关和上下限。
 - **逐角色独立倾向**：每位角色都有独立开关与三桶目标（默认 35/20/45），场景使用独立目标（默认 20/20/60）；报告逐角色给出五级极性分布、三桶达成情况与偏差。可在 01 区右键角色快速切换是否判定。
 - **防止模板化对白**：对白句式模板 + **句首锚点**（人物名 / 人称代词 / 引号 / 其他）双检查；连续窗口内重复超限、或角色名反复出现在段首会提示。窗口 3 / 上限 3 这类会空转的设置会自动夹紧为 3 / 2。
 - **六项语言校验 + 欧化句式**：词性占比、单类词频占比（默认上限 25%）、单词重复次数（默认上限 10 次）、欧化句式（长定语、的/地/得连用、万能动词 + 抽象名词、……之一为高置信度；高置信度命中 1–4 处记 `warn`、≥5 处判 `fail`；`当……时` 仅低置信度提示、不计分；`每当……时` / `正当……时` 为自然句式，不计）、角色与场景倾向、句式多样性；「允许非正式表达」只改变高置信度问题的提示级别（warning / info）与说明，不改变命中数、校验结果或得分。
-- **2,378 条七库词库（4.1.0）**：五级极性（强正 / 弱正 / 中性 / 弱负 / 强负）、语境敏感词双例句、复合动作标签与 15 个言语行为；内置在库 7 个词性（代词 0 条；8 类枚举仍保留给自定义词条）；支持搜索、筛选、分组、排序、右键改标签 / 极性 / 语境，以及新增与撤销删除。
+- **2,553 条七库词库（4.2.0）**：五级极性（强正 / 弱正 / 中性 / 弱负 / 强负）、语境敏感词双例句、复合动作标签与 15 个言语行为；内置在库 7 个词性（代词 0 条；8 类枚举仍保留给自定义词条）；支持搜索、筛选、分组、排序、右键改标签 / 极性 / 语境，以及新增与撤销删除。v1.2.0 新增 175 条（情感 24、动作 46、神态 30、心理 8、外貌 22、场景 29、意象 16），逐条清单见 [v1.2.0 报告 §3](docs/V1.2.0_LEXICON_REPORT.md#3-增量构成)。
 - **报告可追溯**：每条问题附原文摘句、段落定位与依据；逐词五级极性可在「标注正文」中查看；可从问题跳回正文；配比对照同时显示「归属区覆盖字数」与真正的词库命中字数 `hitWordChars`（旧报告缺此字段时省略并在报告内说明）。
 - **历史与撤回**：最多保留 30 份报告；支持多选批量删除与 8 秒内撤销，过期或离页后彻底删除；词库删除有二次确认，确认后 15 秒内可撤销。
 - **带走结果**：导出 Markdown / JSON、打印，或复制 9 区中的 AI 提示词再接给外部工具；迁移只增不覆盖，旧报告仍可打开（缺的新区块显示空态）；v4.0.0 旧报告保留原分并显示「旧规则生成 · 评分仅供参考 · 建议重新审校」，不自动重算。
-- **完整验证**：**303** 项后端单测（七套件，3 项可选语料复核默认 skip）；W3/W4 另用 Playwright 在真实浏览器完成布局 40/40、revision 41/41、CORS 27/27、壳层回归（lastView / 空库 / 筛选 / 撤销 / 触控 / 200% 缩放）与 50 万字长文 11/11 验收。G8 独立复审最终结论**通过（终检通过）**：34 项 **32 PASS / 2 部分验证 / 0 FAIL**（DATA-04 首轮 FAIL，修后独立复测改判 PASS；2 项部分为 UI-11 空态标题、UI-12 全量触控/200% 缩放未独立复测），R-01 发布终检 43/43。详见 [v1.1.0 实施报告](docs/V1.1.0_IMPLEMENTATION_REPORT.md)。
+- **完整验证**：**314** 项后端单测（八套件，3 项可选语料复核默认 skip）；v1.2.0 新增 11 项 v4.2 词库 / 迁移用例，旧库迁移、示例回归（仍 77 分 / 12 条）、两 EXE `--version` 与审校冒烟均通过。v1.1.0 另用 Playwright 在真实浏览器完成布局 40/40、revision 41/41、CORS 27/27、壳层回归与 50 万字长文 11/11 验收；G8 独立复审结论**通过（终检通过）**：34 项 **32 PASS / 2 部分验证 / 0 FAIL**，R-01 发布终检 43/43。详见 [v1.2.0 词库报告](docs/V1.2.0_LEXICON_REPORT.md) 与 [v1.1.0 实施报告](docs/V1.1.0_IMPLEMENTATION_REPORT.md)。
 
 ## 界面预览
 
@@ -77,12 +77,12 @@
 | ![工作台](docs/screenshots/v4-workbench-default.png) | ![逐角色倾向](docs/screenshots/v4-workbench-tendency.png) |
 | **语言校验总览** | **逐角色倾向报告** |
 | ![语言校验](docs/screenshots/v4-report-language.png) | ![逐角色倾向报告](docs/screenshots/v4-report-polarity.png) |
-| **词库与标签（v4.0.0 历史截图，现 2,378 条）** | **句式多样性与句首锚点** |
+| **词库与标签（v4.0.0 历史截图，现 2,553 条）** | **句式多样性与句首锚点** |
 | ![词库](docs/screenshots/v4-lexicon-2404.png) | ![句式多样性](docs/screenshots/v4-report-diversity.png) |
 
 更多截图见 [docs/USER_GUIDE.md §12.4](docs/USER_GUIDE.md#124-截图索引) 与 [docs/screenshots](docs/screenshots)。
 
-> 本节的 `v4-*.png` 是 v4.0.0 / v1.0.0 时期的历史截图（词库仍显示 2,404 条）；v4.1.0 清退 62 个场景库词条后为 2,378 条。v1.0.1 的 UI 修复截图与验证见 [docs/V1.0.1_IMPLEMENTATION_REPORT.md](docs/V1.0.1_IMPLEMENTATION_REPORT.md)。
+> 本节的 `v4-*.png` 是 v4.0.0 / v1.0.0 时期的历史截图（词库仍显示 2,404 条）；v4.1.0 清退 62 个场景库词条后为 2,378 条；v4.2.0 增补 175 条后为 2,553 条。v1.0.1 的 UI 修复截图与验证见 [docs/V1.0.1_IMPLEMENTATION_REPORT.md](docs/V1.0.1_IMPLEMENTATION_REPORT.md)。
 
 **v1.1.0 界面实拍**（W3/W4 修复后；完整尺寸见 [docs/screenshots](docs/screenshots)）：
 
@@ -102,18 +102,18 @@
 | 前端 | React 18 + TypeScript 5.7 + Vite 6 + lucide-react（构建产物 `web/dist/` 由构建生成，不入库） |
 | 桌面壳 | PyInstaller onefile / onedir + C# 自解压启动器（.NET Framework `csc.exe`）；Edge `--app` 应用窗口 |
 | 存储 | `<数据目录>/state.json`（原子写）+ `exports/`；无数据库、无账号、无遥测 |
-| 测试 | Python `unittest`（303 项，七套件，3 项可选语料复核默认 skip）；另有 Playwright 验收脚本与证据（不随仓库分发，见实施报告） |
+| 测试 | Python `unittest`（314 项，八套件，3 项可选语料复核默认 skip）；另有 Playwright 验收脚本与证据（不随仓库分发，见实施报告） |
 | 发布 | Windows 10/11 x64；`build.ps1` 一键完成前端 → PyInstaller → SFX → 冒烟 |
 
 ## 安装方式
 
 ### 方式一：Windows 发布包（推荐）
 
-> **v1.1.0 说明**：本版已重新打包 `release\章法.exe`（SFX）与 `release\章法-pyinstaller.exe`，并生成 `章法-v1.1.0-win64.zip`；两件均通过 `--version`、健康检查与审校冒烟，哈希见根 `SHA256SUMS.txt` 与 [v1.1.0 实施报告](docs/V1.1.0_IMPLEMENTATION_REPORT.md)。旧的 `章法-v1.0.0-win64.zip` 已不再代表当前版本；若 Releases 页尚未同步，以仓库根目录的 v1.1.0 交付包为准。
+> **v1.2.0 说明**：本版重新打包 `release\章法.exe`（SFX）与 `release\章法-pyinstaller.exe`，并生成 `zhangfa-v1.2.0-win64.zip`（ASCII 名，与 GitHub Release 资产一致）；两件均通过 `--version`、健康检查与审校冒烟，哈希见根 `SHA256SUMS.txt` 与 [v1.2.0 词库报告](docs/V1.2.0_LEXICON_REPORT.md)。旧 `章法-v1.1.0-win64.zip`、`章法-v1.0.0-win64.zip` 保留为历史副本，不含 v1.2.0 词库增补。
 
 **要求**：Windows 10/11 x64；建议安装 Microsoft Edge（找不到时会回退到系统默认浏览器）。
 
-1. 在本仓库的 **Releases** 页（或仓库根目录）获取 `章法-v1.1.0-win64.zip`（Git 仓库不提交发布包，见 `.gitignore`），解压到普通本地目录（例如桌面或用户目录下的普通文件夹；**不要**在低完整性 / 沙箱目录里直接运行，详见 [故障排查](docs/USER_GUIDE.md#112-故障排查)）。若仍看到旧 `v1.0.0` 包，它不包含 v1.0.1、v1.1.0 的任何修复。
+1. 在本仓库的 **Releases** 页（或仓库根目录）获取 `zhangfa-v1.2.0-win64.zip`（Git 仓库不提交发布包，见 `.gitignore`），解压到普通本地目录（例如桌面或用户目录下的普通文件夹；**不要**在低完整性 / 沙箱目录里直接运行，详见 [故障排查](docs/USER_GUIDE.md#112-故障排查)）。若仍看到 `v1.1.0` 或更早的包，它们不包含 v1.2.0 的词库增补（也不含更早版本缺失的修复）。
 2. 双击 `release\章法.exe`。
    - 首次运行会解出自带运行时到 `%TEMP%\ZhangfaRuntime\v<版本>`，随后启动本地服务并打开 Edge 应用窗口。
    - 若 Windows SmartScreen 提示「Windows 已保护你的电脑」，选择「更多信息 → 仍要运行」。
@@ -156,10 +156,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ### 运行测试
 
 ```powershell
-python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_engine_w3w4 backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 -v
+python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_engine_w3w4 backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 backend.tests.test_lexicon_v42 -v
 ```
 
-当前七个套件共 **303** 项（引擎 57 / 引擎修复 27 / 引擎 W3W4 12 / 服务 113 / 后端修复 50 / 词库 44）。其中 3 项是可选的语料出处复核：把环境变量 `ZHANGFA_CORPUS_DIR` 指向与 v4 采词时一致的 28 篇本地语料副本才启用；未设置或本地语料副本已被编辑（篇数 / 字数口径变化）时自动 skip，其余测试可在任意克隆中直接运行。
+当前八个套件共 **314** 项（引擎 57 / 引擎修复 27 / 引擎 W3W4 12 / 服务 113 / 后端修复 50 / 词库 v3 23 + v4 21 + v4.2 11 = 55）。其中 3 项是可选的语料出处复核：把环境变量 `ZHANGFA_CORPUS_DIR` 指向与 v4 采词时一致的 28 篇本地语料副本才启用；未设置或本地语料副本已被编辑（篇数 / 字数口径变化）时自动 skip，其余测试可在任意克隆中直接运行。
 
 ## API 配置说明
 
@@ -174,7 +174,7 @@ python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_f
 
 ### 本地 HTTP API
 
-所有请求 / 响应为 UTF-8 JSON。v1.0.0 的错误体为 `{"error": "..."}`；v1.0.1 起并发与请求校验错误另带 `code` 与 `revision`（如 `{"error":"…","code":"revision_conflict","revision":12}`）。v1.1.0 新增：重复词条 id 返回 `422 duplicate_lexicon_id`；数值越界返回 400/422 且不落盘；未预期的服务端失败统一为 `500 {"error":"服务器内部错误，请稍后重试或查看日志","code":"internal_error"}`（不回显内部异常）；`bootstrap.meta` 增加 `engineVersion`。完整字段见 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md)。
+所有请求 / 响应为 UTF-8 JSON。v1.0.0 的错误体为 `{"error": "..."}`；v1.0.1 起并发与请求校验错误另带 `code` 与 `revision`（如 `{"error":"…","code":"revision_conflict","revision":12}`）。v1.1.0 新增：重复词条 id 返回 `422 duplicate_lexicon_id`；数值越界返回 400/422 且不落盘；未预期的服务端失败统一为 `500 {"error":"服务器内部错误，请稍后重试或查看日志","code":"internal_error"}`（不回显内部异常）；`bootstrap.meta` 增加 `engineVersion`。v1.2.0 不改 API 结构，`bootstrap` 的 `lexicon` 默认 2,553 条（4.2.0）。完整字段见 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md)。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -185,7 +185,7 @@ python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_f
 | `POST` | `/api/check` | 保存项目 → 运行引擎 → 报告入历史；需 `If-Match`；返回 `{report, project, reports, revision}` |
 | `GET` | `/api/reports` / `GET /api/reports/<id>` | 历史摘要列表 / 单份完整报告 |
 | `DELETE` | `/api/reports/<id>` / `POST /api/reports/bulk-delete` | 单条删除 / 批量删除（`{ids:[...]}`）；需 `If-Match`；成功返回 `revision` 与剩余摘要 |
-| `PUT` | `/api/lexicon` / `POST /api/lexicon/reset` | 整库替换（≤ 5,000 条；重复 id 422）/ 恢复内置 2,378 条；需 `If-Match` |
+| `PUT` | `/api/lexicon` / `POST /api/lexicon/reset` | 整库替换（≤ 5,000 条；重复 id 422）/ 恢复内置 2,553 条；需 `If-Match` |
 | `POST` | `/api/export` | `{reportId, format:"md"\|"json"}` → 写入 `<数据目录>/exports/` |
 | `POST` | `/api/open-folder` | 打开 `exports` 或 `data` 目录 |
 
@@ -245,11 +245,11 @@ zhangfa/
 ├─ build.ps1                  一键构建：前端 → PyInstaller → SFX → 完整性标签 → 冒烟
 ├─ backend/                   纯标准库 Python 后端
 │  ├─ engine.py               审校引擎：切分、词库命中、六项校验、评分、报告、提示词
-│  ├─ lexicon_seed.py         七库 2,378 条词库种子（v4.1.0；内置 7 词性，清退 62 个场景泛词）
+│  ├─ lexicon_seed.py         七库 2,553 条词库种子（v4.2.0；4.1.0 清退 62 个场景泛词，4.2.0 增补 175 条）
 │  ├─ samples.py              示例稿《雾港来信》与默认项目
 │  ├─ storage.py              state.json 读写 / 校验 / 迁移 / 历史 / 词库
 │  ├─ server.py               本地 HTTP API 与静态资源托管
-│  └─ tests/                  unittest 套件（v1.0.0 的 4 套 + v1.0.1 的 2 套回归 + v1.1.0 的 test_engine_w3w4）
+│  └─ tests/                  unittest 套件（v1.0.0 的 4 套 + v1.0.1 的 2 套回归 + v1.1.0 的 test_engine_w3w4 + v1.2.0 的 test_lexicon_v42）
 ├─ web/                       React + TypeScript + Vite 前端
 │  ├─ src/pages/              Workbench / Report / Lexicon / History
 │  ├─ src/lib/                类型、常量、全局状态与 API 客户端
@@ -258,13 +258,14 @@ zhangfa/
 ├─ docs/
 │  ├─ USER_GUIDE.md           完整使用手册（原 README；规则 / 数据 / 构建 / API 全解）
 │  ├─ OPEN_SOURCE_AUDIT.md    开源前敏感信息与隐私检查报告
+│  ├─ V1.2.0_LEXICON_REPORT.md       v1.2.0 词库 4.2.0 增补、验证与发布记录
 │  ├─ V1.1.0_CONTRACT_DELTA.md       v1.1.0 现行行为增量契约（数据校验 / 引擎 4.2.0 / W3-W4 报告与 UI）
 │  ├─ V1.1.0_IMPLEMENTATION_REPORT.md v1.1.0 实施、验证与发布记录
 │  ├─ V1.0.1_CONTRACT_DELTA.md       v1.0.1 历史增量契约（CORS / 单实例 / revision / 引擎 4.1.0）
 │  ├─ V1.0.1_IMPLEMENTATION_REPORT.md v1.0.1 实施、验证与未完成项
 │  └─ screenshots/            界面截图（v1.1.0 实拍 + v4 历史）
 ├─ vendor/pyinstaller/        离线 PyInstaller 依赖（构建打包用）
-├─ V4_CONTRACT.md             当前版本契约；V2 / V3 为历史留档
+├─ V4_CONTRACT.md             v4 数据模型与评审口径基线契约；V2 / V3 为历史留档
 ├─ LICENSE                    MIT
 ├─ .gitignore
 └─ README.md
@@ -285,7 +286,8 @@ zhangfa/
 | 文档 | 内容 |
 | --- | --- |
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 完整使用手册：七区 / 九区、六项算法、词库、迁移、测试、构建、故障排查、HTTP API |
-| [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md) | **现行** v1.1.0 增量契约：数据校验 / 自动修复、引擎 4.2.0、W3/W4 报告与 UI、旧报告提示 |
+| [docs/V1.2.0_LEXICON_REPORT.md](docs/V1.2.0_LEXICON_REPORT.md) | **现行** v1.2.0 词库 4.2.0 增补：筛选口径、175 条清单、迁移 / 验证 / 发布记录 |
+| [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md) | v1.1.0 增量契约：数据校验 / 自动修复、引擎 4.2.0、W3/W4 报告与 UI、旧报告提示 |
 | [docs/V1.1.0_IMPLEMENTATION_REPORT.md](docs/V1.1.0_IMPLEMENTATION_REPORT.md) | v1.1.0 实施 / 验证 / 发布记录：逐项改动、实测数字、边界与残余风险 |
 | [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md) | v1.0.1 历史增量契约：Host/CORS、单实例与 revision、数据校验、引擎 4.1.0、UI-01/02 |
 | [docs/V1.0.1_IMPLEMENTATION_REPORT.md](docs/V1.0.1_IMPLEMENTATION_REPORT.md) | v1.0.1 实施 / 验证报告：W1/W2 改动、实测数字与历史待办 |
@@ -294,7 +296,7 @@ zhangfa/
 | [docs/OPEN_SOURCE_AUDIT.md](docs/OPEN_SOURCE_AUDIT.md) | 推送 GitHub 前的密钥扫描、隐私与可移植性检查 |
 | [SHA256SUMS.txt](SHA256SUMS.txt) | 发布件与随附文档的 SHA-256 清单 |
 
-版本号含义：应用 `1.1.0`（`backend/__init__.py`、`/api/health`、`/api/bootstrap` 的 `meta.version`）；引擎 `4.2.0`（报告 `engineVersion`、`/api/bootstrap` 的 `meta.engineVersion`）；词库 `4.1.0`（state 的 `lexiconSeedVersion`）；`state.json` 的 `version` 仍为 `1`。v1.0.0 / v1.0.1 的历史报告与旧 `USER_GUIDE` 数字不回溯改写。
+版本号含义：应用 `1.2.0`（`backend/__init__.py`、`/api/health`、`/api/bootstrap` 的 `meta.version`）；引擎 `4.2.0`（报告 `engineVersion`、`/api/bootstrap` 的 `meta.engineVersion`）；词库 `4.2.0`（state 的 `lexiconSeedVersion`）；`state.json` 的 `version` 仍为 `1`。v1.0.0 / v1.0.1 / v1.1.0 的历史报告与旧 `USER_GUIDE` 数字不回溯改写。
 
 ## 已知限制
 
@@ -303,9 +305,9 @@ zhangfa/
 - **启发式而非完整语法分析**：词库匹配、欧化 5 类、角色 / 场景归属、句式模板、句首锚点、语气推断均为规则推断，可能漏报或误报；欧化高置信度命中 1–4 处只提醒、≥5 处判未通过，`当……时` 等低置信度提示只是提示；`地地道道`、`慢慢的` 等残余误报仍存在，详见实施报告的残余风险；语境敏感词请按双例句人工复核。
 - **内置词性为 7 类**：v4.1.0 清退全部场景代词后，内置库有形容词 / 动词 / 名词 / 副词 / 量词 / 介词·方位词 / 拟声词；8 类 `wordClass` 枚举仍保留给自定义词条与旧数据校验，但不再声称“内置 8 词性”。
 - **`maxRepeat` 上限为窗口 − 1**：窗口 5 时默认上限 2；这是 v4 为避免「3 / 3 永不违规」而做的修正。
-- **旧报告不回溯补数据**：v1 / v2 / v3 旧报告仍可打开，但缺少的新区块显示旧版空态；v4.0.0 / v4.1.0 旧报告保留原结果与 `engineVersion`，并显示「旧规则生成 · 评分仅供参考 · 建议重新审校」提示，不自动重算；需重新审校才能得到 4.2.0 结果。
-- **性能边界**：50 万字长文可完成审校（本机最终实测约 20 秒，期间界面显示「正在审校…」；检查期间并发 `/api/bootstrap`、`/api/reports` 实测最大 0.25s / 0.33s，完整大报告详情约 54.6 MB、约 1.38s；`POST /api/export` 仍持全局锁，Markdown 约 1 秒、JSON 约 3.3 秒，期间并发读会等待）；词库页默认按组窗口化，仅当用户显式点「显示全部」时回到全量渲染（2,378 条约 1 秒），属于已知的显式慢路径。打印已减少分页与样式体积，但 2,378 条词库全部展开打印仍较慢。
-- **v1.1.0 重新打包与副本**：`release\章法.exe`、`release\章法-pyinstaller.exe`、`章法-v1.1.0-win64.zip` 与 `SHA256SUMS.txt` 已更新；旧的 `章法-v1.0.0-win64.zip` 保留为历史副本，不包含 v1.0.1 / v1.1.0 修复。
+- **旧报告不回溯补数据**：v1 / v2 / v3 旧报告仍可打开，但缺少的新区块显示旧版空态；v4.0.0 / v4.1.0 旧报告保留原结果与 `engineVersion`，并显示「旧规则生成 · 评分仅供参考 · 建议重新审校」提示，不自动重算；v1.2.0 只扩词库、不改引擎，因此 v1.1.0 时期生成的 4.2.0 报告不会触发该提示，也不会自动改写，重新审校才会用上 2,553 条词库。
+- **性能边界**：50 万字长文可完成审校（本机最终实测约 20 秒，期间界面显示「正在审校…」；检查期间并发 `/api/bootstrap`、`/api/reports` 实测最大 0.25s / 0.33s，完整大报告详情约 54.6 MB、约 1.38s；`POST /api/export` 仍持全局锁，Markdown 约 1 秒、JSON 约 3.3 秒，期间并发读会等待）；v1.2.0 词库增至 2,553 条后未重跑这套浏览器性能基准；词库页默认按组窗口化，仅当用户显式点「显示全部」时回到全量渲染，属于已知的显式慢路径。打印已减少分页与样式体积，但全部词条展开打印仍较慢。
+- **v1.2.0 重新打包与副本**：`release\章法.exe`、`release\章法-pyinstaller.exe`、`zhangfa-v1.2.0-win64.zip` 与 `SHA256SUMS.txt` 已更新；`章法-v1.1.0-win64.zip`、`章法-v1.0.0-win64.zip` 保留为历史副本，不包含 v1.2.0 词库增补。
 - **数据规模**：最多 30 份历史报告；词库上限 5,000 条；导入 `.txt` ≤ 2 MB；JSON 请求体 ≤ 8 MB。
 - **不替代作者**：报告是对照你设定规矩的体检单，不是文学裁判；工具不会自动改正文。
 
@@ -318,7 +320,7 @@ zhangfa/
 1. 阅读 [V4_CONTRACT.md](V4_CONTRACT.md) 与 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)，保持报告字段、评分与默认值向后兼容。
 2. 修改后至少运行：
    ```powershell
-    python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_engine_w3w4 backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 -v
+    python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_engine_w3w4 backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 backend.tests.test_lexicon_v42 -v
    ```
    若改动前端，请运行 `cd web; pnpm build` 确认 TypeScript 与构建通过。
 3. 不要提交 `state.json`、`.env`、`exports/` 或 `release/` 等生成物；新词库 / 判定规则变更请同步更新契约与文档。
