@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import json
 import logging
@@ -31,8 +32,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-APP_NAME = "章法"
-APP_VERSION = "1.0.0"
+try:  # 与 backend/__init__.py 的版本号保持单一来源（发布时由 lead 统一升级）
+    from . import APP_NAME, APP_VERSION
+except ImportError:  # pragma: no cover - 兼容以脚本方式直接加载 storage.py 的历史场景
+    APP_NAME = "章法"
+    APP_VERSION = "1.0.0"
 SCHEMA_VERSION = 1
 MAX_REPORTS = 30
 
@@ -45,6 +49,13 @@ MAX_WORD_CHARS = 60
 MAX_NOTE_CHARS = 300
 MAX_LEXICON_ENTRIES = 5_000
 MAX_BULK_DELETE = 100
+
+# DATA-02：按数据目录的跨进程独占锁文件（app.py 启动时持有；进程退出/崩溃由 OS 自动释放）。
+LOCK_NAME = ".zhangfa.lock"
+
+# 报告数值的安全上限：报告里的字数不可能超过文章长度，巨大整数只可能是脏数据；
+# 夹到 JS 安全整数上限以内，避免前端 JSON.parse 后变成 Infinity。
+MAX_REPORT_WORD_COUNT = 2_147_483_647
 
 # v3：7 大词库 / 5 级极性 / 8 词性（见 V3_CONTRACT.md §2.1）
 CATEGORIES = ("emotion", "action", "expression", "psyche", "appearance", "scene", "imagery")
@@ -1430,6 +1441,100 @@ def open_folder(path: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 
+class DataDirLock:
+    """按数据目录的跨进程独占锁（非阻塞；进程存活期间持有，退出/崩溃由 OS 自动释放）。
+
+    - Windows：``msvcrt.locking(fd, LK_NBLCK, 1)``（等价独占字节锁）；
+    - POSIX：``fcntl.flock(fd, LOCK_EX | LOCK_NB)``。
+
+    锁文件 ``<data_dir>/.zhangfa.lock`` 常驻不删；是否被占用只看内核锁状态，
+    因此陈旧锁文件（上次进程崩溃遗留）不会阻塞下一次启动。
+
+    注意：锁只由 ``app.py`` 主入口获取；``Storage`` / ``create_server`` 本身不强制单实例
+    （同进程的单元测试会同时打开多个 ``Storage`` 指向同一目录）。
+    """
+
+    def __init__(self, data_dir: Any):
+        self.data_dir = Path(os.path.expandvars(os.path.expanduser(str(data_dir)))).resolve()
+        self.lock_path = self.data_dir / LOCK_NAME
+        self._fd: Optional[int] = None
+
+    def acquire(self) -> "DataDirLock":
+        if self._fd is not None:
+            return self
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(self.lock_path), os.O_RDWR | os.O_CREAT, 0o644)
+        except OSError as exc:
+            raise DataDirLockError(f"无法打开数据目录锁文件（{self.lock_path}）：{exc}") from exc
+        busy = False
+        try:
+            try:
+                if os.fstat(fd).st_size == 0:
+                    os.write(fd, b"\0")
+            except OSError:
+                pass
+            if sys.platform == "win32":
+                import msvcrt  # noqa: PLC0415 - 仅 Windows
+
+                os.lseek(fd, 0, os.SEEK_SET)
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                except OSError as exc:
+                    if getattr(exc, "errno", None) in (errno.EACCES, errno.EDEADLK, errno.EAGAIN):
+                        busy = True
+                    raise
+            else:
+                import fcntl  # noqa: PLC0415 - 仅 POSIX
+
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError as exc:
+                    if getattr(exc, "errno", None) in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                        busy = True
+                    raise
+        except OSError as exc:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            if busy:
+                raise DataDirBusyError(f"该数据目录已被另一个实例使用：{self.data_dir}") from exc
+            raise DataDirLockError(f"无法锁定数据目录（{self.lock_path}）：{exc}") from exc
+        self._fd = fd
+        return self
+
+    def release(self) -> None:
+        fd = self._fd
+        self._fd = None
+        if fd is None:
+            return
+        try:
+            if sys.platform == "win32":
+                import msvcrt  # noqa: PLC0415
+
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl  # noqa: PLC0415
+
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            logger.warning("释放数据目录锁失败（进程退出后由系统回收）", exc_info=True)
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def __enter__(self) -> "DataDirLock":
+        return self.acquire()
+
+    def __exit__(self, *exc_info: Any) -> bool:
+        self.release()
+        return False
+
+
 class Storage:
     """``<data_dir>/state.json`` 的线程安全读写门面。"""
 
@@ -1446,7 +1551,8 @@ class Storage:
             self.data_dir.mkdir(parents=True, exist_ok=True)
             self.exports_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            raise StorageError(f"无法创建数据目录 {self.data_dir}：{exc}") from exc
+            logger.error("创建数据目录失败（%s）：%s", self.data_dir, exc)
+            raise StorageError(f"无法创建数据目录 {self.data_dir}：请检查路径与写入权限") from exc
         self._ensure_loaded()
 
     # -- 加载 / 初始化 ------------------------------------------------------

@@ -47,7 +47,13 @@ if str(_HERE) not in sys.path:
 
 from backend import APP_NAME, APP_VERSION  # noqa: E402
 from backend import server as server_module  # noqa: E402
-from backend.storage import StorageError, default_data_dir  # noqa: E402
+from backend.storage import (  # noqa: E402
+    DataDirBusyError,
+    DataDirLock,
+    DataDirLockError,
+    StorageError,
+    default_data_dir,
+)
 
 APP_TITLE = "章法 · 叙事要素审校台"
 HOST = "127.0.0.1"
@@ -182,6 +188,17 @@ def _ensure_std_streams() -> None:
 def _say(message: str) -> None:
     """向控制台输出（若存在）；永远不因窗口化 exe 的无 stdout 而抛错。"""
     stream = sys.stdout if sys.stdout is not None else _ORIGINAL_STDERR
+    if stream is None:
+        return
+    try:
+        print(message, file=stream, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def _say_err(message: str) -> None:
+    """向 stderr 输出错误（若存在）；--no-window 下致命错误必须能在 stderr 看到。"""
+    stream = sys.stderr if sys.stderr is not None else _ORIGINAL_STDERR
     if stream is None:
         return
     try:
@@ -680,6 +697,30 @@ def main(argv: Optional[list[str]] = None) -> int:
             _message_box(message, f"{APP_TITLE} — 启动失败")
         return 1
 
+    # DATA-02：按规范化数据目录获取跨进程独占锁（进程存活期间持有，退出自动释放）。
+    # 必须在任何修改数据（setup_logging / Storage 初始化 / runtime.json）之前获取；
+    # 锁由操作系统随进程退出释放，残留的锁文件不会阻塞后续实例。
+    lock = DataDirLock(data_dir)
+    try:
+        lock.acquire()
+    except DataDirBusyError as exc:
+        # 第二实例：明确告知并直接非零退出，绝不触碰数据。
+        _say_err(str(exc))
+        _fatal_dialog(str(exc), no_window=args.no_window, log_path=None)
+        return 1
+    except (DataDirLockError, StorageError, OSError) as exc:
+        message = f"无法锁定数据目录（{data_dir}）：{exc}"
+        _say_err(message)
+        _fatal_dialog(message, no_window=args.no_window, log_path=None)
+        return 1
+    try:
+        return _run_after_lock(args, data_dir, fallback_errors)
+    finally:
+        lock.release()
+
+
+def _run_after_lock(args: argparse.Namespace, data_dir: Path, fallback_errors: list[tuple[Path, str]]) -> int:
+    """已持有数据目录独占锁后的启动流程（原 main 的主体）。"""
     try:
         log_path = setup_logging(data_dir)
     except OSError as exc:
@@ -791,10 +832,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
     except StartupError as exc:
         logger.error("启动失败：%s", exc)
+        _say_err(str(exc))
         _fatal_dialog(str(exc), no_window=args.no_window, log_path=log_path)
         return 1
     except Exception as exc:  # noqa: BLE001 - 顶层兜底，保证窗口化 exe 的异常可见
         logger.exception("运行失败：%s", exc)
+        _say_err(f"章法运行出错：{exc}")
         _fatal_dialog(f"章法运行出错：{exc}", no_window=args.no_window, log_path=log_path)
         return 1
     finally:
