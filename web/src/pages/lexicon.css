@@ -548,9 +548,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 22px;
-  width: 22px;
-  height: 28px;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 30px;
   padding: 0;
   border: 0;
   border-radius: 7px;
@@ -680,7 +680,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
-  min-height: 20px;
+  min-height: 24px;
   font-size: 11.5px;
   line-height: 1.5;
   letter-spacing: 0.04em;
@@ -688,7 +688,10 @@
 }
 
 .lex-crumbs__link {
-  padding: 2px 3px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 4px;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -1085,6 +1088,28 @@
   white-space: nowrap;
 }
 
+.lex-resultbar__shown {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--paper-warm);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.lex-resultbar__shown b {
+  margin: 0 1px;
+  font-family: var(--font-num);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
 .lex-resultbar__saving {
   display: inline-flex;
   align-items: center;
@@ -1240,6 +1265,50 @@
   color: var(--faint);
 }
 
+/* 分批显示：每组底部的一条进度 + 展开入口（沿用结果栏的暖纸色） */
+.lex-group__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 10px;
+  padding: 6px 10px 6px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 11px;
+  background: rgba(251, 248, 242, 0.62);
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+}
+
+.lex-group__progress {
+  white-space: nowrap;
+}
+
+.lex-group__progress .num {
+  font-family: var(--font-num);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.lex-group__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.lex-group__foot .btn {
+  color: var(--ink-soft);
+}
+
+.lex-group__foot .btn:hover {
+  color: var(--cinnabar-dark);
+}
+
 .lex-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr));
@@ -1329,6 +1398,9 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
+  min-height: 24px;
+  margin-left: -3px;
+  padding: 2px 3px;
   font-size: 10.5px;
   line-height: 1.4;
   letter-spacing: 0.05em;
@@ -1816,6 +1888,29 @@
   overflow-wrap: anywhere;
 }
 
+/* Delete confirmation copy ------------------------------------------ */
+
+.lex-delete-confirm p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.lex-delete-confirm p + p {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.lex-delete-confirm b {
+  margin: 0 1px;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
 /* Restore dialog copy ---------------------------------------------- */
 
 .lex-restore p {
@@ -2062,7 +2157,7 @@
   align-items: center;
   gap: 4px;
   max-width: 100%;
-  height: 20px;
+  height: 24px;
   padding: 0 7px 0 6px;
   border: 1px solid transparent;
   border-radius: 99px;
@@ -2116,7 +2211,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 20px;
+  height: 24px;
   padding: 0 6px;
   border: 1px solid transparent;
   border-radius: 99px;
@@ -2169,7 +2264,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 20px;
+  height: 24px;
   padding: 0 5px;
   border: 1px dashed var(--line-strong);
   border-radius: 99px;
@@ -2956,6 +3051,159 @@
   .lex-quick-modal .modal__footer .btn {
     flex: 1 1 auto;
     justify-content: center;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* 触控目标：移动端所有可点区域 ≥ 40–44px；卡片内联药丸保持 30px 密集度 */
+  /* ---------------------------------------------------------------- */
+
+  .lex-node {
+    min-height: 44px;
+  }
+
+  .lex-branch__caret {
+    flex-basis: 40px;
+    width: 40px;
+    height: 44px;
+  }
+
+  .lex-child {
+    min-height: 40px;
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+
+  .lex-crumbs__link {
+    min-height: 32px;
+    padding: 0 6px;
+  }
+
+  .lex-search {
+    height: 42px;
+    padding-right: 3px;
+  }
+
+  .lex-search__clear {
+    width: 36px !important;
+    height: 36px !important;
+  }
+
+  .lexicon-page .lex-selectfold__control {
+    height: 42px;
+  }
+
+  .lex-seg {
+    row-gap: 2px;
+  }
+
+  .lex-seg__btn {
+    height: 38px;
+    flex: 1 1 auto;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .lex-toolbar__tools .btn,
+  .lex-empty-actions .btn {
+    height: 40px;
+    min-width: 40px;
+    font-size: 12px;
+  }
+
+  .lex-group__toggle {
+    min-height: 44px;
+    padding: 8px 2px;
+  }
+
+  .lex-group__foot {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 9px 10px;
+  }
+
+  .lex-group__actions {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .lex-group__actions .btn {
+    flex: 1 1 0;
+    height: 40px;
+    min-width: 40px;
+    justify-content: center;
+    font-size: 12px;
+  }
+
+  .lex-resultbar__shown {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+
+  .lex-card__top {
+    min-height: 40px;
+    margin-bottom: 0;
+  }
+
+  .lex-card__actions {
+    margin-right: -8px;
+    gap: 2px;
+  }
+
+  .lex-card__act {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+
+  .lex-card__tag {
+    min-height: 40px;
+    margin-left: -4px;
+    padding: 2px 4px;
+    font-size: 10.5px;
+  }
+
+  .lex-card__flags {
+    gap: 5px 4px;
+    margin-bottom: 6px;
+  }
+
+  .lex-card__pol {
+    height: 30px;
+    padding: 0 9px 0 7px;
+    font-size: 9.5px;
+  }
+
+  .lex-card__flag,
+  .lex-card__flagadd {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 9px;
+  }
+
+  /* 弹窗 / 右键菜单由共享组件 portal 到 body：只在词库页存在时放大命中区 */
+  body:has(.lexicon-page) .modal__head .icon-btn--sm {
+    width: 40px;
+    height: 40px;
+  }
+
+  body:has(.lexicon-page) .modal__footer .btn {
+    min-width: 92px;
+    height: 44px;
+  }
+
+  body:has(.lexicon-page) .context-menu__item {
+    min-height: 44px;
+    padding: 10px;
+    font-size: 13px;
+  }
+
+  .lex-catpick {
+    min-height: 44px;
+  }
+
+  .lex-radiochip {
+    min-height: 40px;
   }
 }
 
