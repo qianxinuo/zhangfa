@@ -117,8 +117,8 @@ TAG_ENUMS = {
 MAX_CONTEXT_CHARS = 160
 
 # 旧 v1/v2 数据迁移到 v3、v3→v4 项目迁移的映射（见 V3_CONTRACT.md §2.4、V4_CONTRACT.md §2.2）
-# v4：storage 迁移目标版本；lexicon-v4 定稿后与 lexicon_seed.DEFAULT_LEXICON_VERSION 一致。
-DEFAULT_LEXICON_VERSION = "4.0.0"
+# v4：storage 迁移目标版本；与 lexicon_seed.DEFAULT_LEXICON_VERSION 保持一致（4.1.0 = v4 + ENG-03）。
+DEFAULT_LEXICON_VERSION = "4.1.0"
 LEGACY_LEXICON_VERSIONS = ("1.0.0", "2.0.0")
 LEGACY_CATEGORIES = ("emotion", "action", "modality", "scene")
 LEGACY_SENTIMENT_POLARITY = {
@@ -1162,14 +1162,38 @@ def _seed_v3_entries() -> list[dict]:
 
 
 def _seed_version() -> str:
-    """新数据 / 迁移后写入的 lexiconSeedVersion：取自当前 seed（v4 定稿后为 "4.0.0"）。
+    """新数据 / 迁移后写入的 lexiconSeedVersion：取自当前 seed（4.1.0 起为 "4.1.0"）。
 
     迁移以「state marker != 本版本」为触发条件：保留「新数据 seed 版本从 seed 取」的
-    v3 语义，可避免 seed 尚未升级时把 marker 提前写成 4.0.0 而导致 v4 新词不再补入。
+    v3 语义，可避免 seed 尚未升级时把 marker 提前写成新版本而导致新词不再补入。
     """
     from backend.lexicon_seed import DEFAULT_LEXICON_VERSION as seed_version  # noqa: PLC0415
 
     return str(seed_version or DEFAULT_LEXICON_VERSION)
+
+
+def _cleanup_retired_scene_words(entries: list[dict]) -> tuple[list[dict], int]:
+    """清退旧版内置场景库里的代词 / 纯介词 / 泛方位词（ENG-03，4.1.0 迁移专用）。
+
+    只删除 ``builtin is True and category == "scene" and word in RETIRED_SCENE_WORDS`` 的
+    旧内置词条：用户自建/改名词条（``builtin=False``，即使同词）保留，其他分类、报告不动。
+    调用方保证只在旧 marker 迁移时调用；正常加载 4.1.0 state 不会走到这里（幂等）。
+    """
+    from backend.lexicon_seed import RETIRED_SCENE_WORDS  # noqa: PLC0415
+
+    kept: list[dict] = []
+    removed = 0
+    for entry in entries:
+        if (
+            isinstance(entry, dict)
+            and entry.get("builtin") is True
+            and entry.get("category") == "scene"
+            and entry.get("word") in RETIRED_SCENE_WORDS
+        ):
+            removed += 1
+            continue
+        kept.append(entry)
+    return kept, removed
 
 
 def _migrate_project_to_v4(raw_project: Any) -> tuple[Any, bool]:
