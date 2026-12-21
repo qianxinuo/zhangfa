@@ -1,0 +1,1832 @@
+"""章法 · 叙事要素审校台 — 本地 JSON 持久化层。
+
+仅依赖 Python 标准库。数据默认保存于 ``%LOCALAPPDATA%\\Zhangfa``，
+可用环境变量 ``ZHANGFA_DATA_DIR`` 或 ``Storage(data_dir=...)`` 覆盖。
+
+职责：
+- 首次运行写入演示项目 + 内置词库（来自 ``backend.samples``）；
+- 原子写 ``state.json``（同目录临时文件 + ``os.replace``，UTF-8、ensure_ascii=False）；
+- 最多保留 30 条审校历史（最新在前）；
+- 导出 Markdown / JSON 到 ``<data_dir>/exports``；
+- 所有 Web 输入的形状 / 枚举校验（错误信息为中文；v1 字段错误 → 400，v2/v3 新增字段错误 → 422）；
+- v1/v2 旧 state 的词库在载入时一次性迁移到 v3（7 库 / 5 级极性），旧报告原样保留。
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import logging
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+APP_NAME = "章法"
+APP_VERSION = "1.0.0"
+SCHEMA_VERSION = 1
+MAX_REPORTS = 30
+
+MAX_ARTICLE_CHARS = 500_000
+MAX_TITLE_CHARS = 200
+MAX_CHAPTER_CHARS = 200
+MAX_CHARACTERS = 50
+MAX_NAME_CHARS = 40
+MAX_WORD_CHARS = 60
+MAX_NOTE_CHARS = 300
+MAX_LEXICON_ENTRIES = 5_000
+MAX_BULK_DELETE = 100
+
+# v3：7 大词库 / 5 级极性 / 8 词性（见 V3_CONTRACT.md §2.1）
+CATEGORIES = ("emotion", "action", "expression", "psyche", "appearance", "scene", "imagery")
+CATEGORY_LABELS = {
+    "emotion": "情感",
+    "action": "动作",
+    "expression": "神态表情",
+    "psyche": "心理状态",
+    "appearance": "外貌描写",
+    "scene": "场景",
+    "imagery": "比喻/意象",
+}
+POLARITIES = ("strong_positive", "weak_positive", "neutral", "weak_negative", "strong_negative")
+POLARITY_LABELS = {
+    "strong_positive": "强正面",
+    "weak_positive": "弱正面",
+    "neutral": "中性",
+    "weak_negative": "弱负面",
+    "strong_negative": "强负面",
+}
+# 带极性的 4 个类目 / 不标极性的 3 个类目
+POLARITY_CATEGORIES = ("action", "expression", "appearance", "scene")
+NON_POLARITY_CATEGORIES = ("emotion", "psyche", "imagery")
+WORD_CLASSES = ("动词", "形容词", "副词", "名词", "量词", "代词", "介词/方位词", "拟声词")
+SPEECH_ACTS = ("疑问", "肯定", "否定", "感叹")
+EMOTION_TAGS = (
+    "喜悦", "爱意", "期待", "平静",
+    "愤怒", "悲伤", "恐惧", "厌恶", "愧疚", "焦虑",
+    "惊讶", "怅然", "羞耻/尴尬", "轻蔑/鄙视", "感动/感激",
+    "孤独/疏离", "希望/憧憬", "自豪/骄傲", "嫉妒/羡慕", "同情/怜悯",
+    "敬畏/震撼", "好奇/兴趣", "委屈", "矛盾/纠结", "麻木/空洞",
+)
+BODY_PARTS = ("头部", "面部", "眼神", "颈肩", "手臂手部", "躯干", "下肢")
+EXPRESSION_REGIONS = ("眉部", "眼部", "口唇", "面部整体")
+PSYCHE_DIMENSIONS = ("认知", "意志", "动机", "感知")
+APPEARANCE_KINDS = ("容貌", "体型", "服饰", "气质", "伤残/特征")
+SCENE_KINDS = ("天象气候", "时间节律", "地理空间", "光线色彩", "声响环境", "氛围基调")
+IMAGERY_KINDS = ("暗黑意象", "哥特意象", "宗教意象")
+
+# 每个分类必须且只能带的标签字段（emotion → emotionTag …）
+TAG_FIELDS = {
+    "emotion": "emotionTag",
+    "action": "bodyPart",
+    "expression": "expressionRegion",
+    "psyche": "psycheDimension",
+    "appearance": "appearanceKind",
+    "scene": "sceneKind",
+    "imagery": "imageryKind",
+}
+TAG_ENUMS = {
+    "emotionTag": EMOTION_TAGS,
+    "bodyPart": BODY_PARTS,
+    "expressionRegion": EXPRESSION_REGIONS,
+    "psycheDimension": PSYCHE_DIMENSIONS,
+    "appearanceKind": APPEARANCE_KINDS,
+    "sceneKind": SCENE_KINDS,
+    "imageryKind": IMAGERY_KINDS,
+}
+MAX_CONTEXT_CHARS = 160
+
+# 旧 v1/v2 数据迁移到 v3、v3→v4 项目迁移的映射（见 V3_CONTRACT.md §2.4、V4_CONTRACT.md §2.2）
+# v4：storage 迁移目标版本；lexicon-v4 定稿后与 lexicon_seed.DEFAULT_LEXICON_VERSION 一致。
+DEFAULT_LEXICON_VERSION = "4.0.0"
+LEGACY_LEXICON_VERSIONS = ("1.0.0", "2.0.0")
+LEGACY_CATEGORIES = ("emotion", "action", "modality", "scene")
+LEGACY_SENTIMENT_POLARITY = {
+    "positive": "weak_positive",
+    "negative": "weak_negative",
+    "neutral": "neutral",
+}
+LEGACY_EXPRESSION_REGIONS = {"神态": "面部整体", "语气": "口唇"}
+LEGACY_BODY_PARTS = {"手部": "手臂手部", "全身": "躯干", "发声": "头部"}
+LEGACY_SCENE_KINDS = {
+    "天气": "天象气候",
+    "时间": "时间节律",
+    "空间": "地理空间",
+    "自然": "天象气候",
+    "氛围": "氛围基调",
+}
+LEGACY_EMOTION_TAGS = {"复杂": "矛盾/纠结"}
+
+ELEMENT_KEYS = ("dialogue", "narration", "action", "modality", "scene")
+TOGGLE_KEYS = ("narration", "action", "modality", "scene")
+
+DEFAULT_TITLE = "未命名"
+DEFAULT_SHARES = {"dialogue": 55, "narration": 15, "action": 12, "modality": 8, "scene": 10}
+DEFAULT_TOGGLES = {"narration": True, "action": True, "modality": True, "scene": True}
+DEFAULT_RULES = {
+    "pureDialogue": False,
+    "nameTag": True,
+    "namePosition": "before",
+    "attachAction": True,
+    "attachAdjective": True,
+    "allowInformal": False,
+}
+
+# v2：词性占比要求 / 用词复用（见 V2_CONTRACT.md V2-A）
+SENTIMENT_KEYS = ("positive", "neutral", "negative")
+SENTIMENT_LABELS = {"positive": "正面", "neutral": "中性", "negative": "负面"}
+DEFAULT_SENTIMENT_ENABLED = {"positive": True, "neutral": True, "negative": True}
+DEFAULT_SENTIMENT_TARGETS = {"positive": 25, "neutral": 55, "negative": 20}
+DEFAULT_REPETITION = {
+    "shareEnabled": True,
+    "shareLimit": 25,
+    "countEnabled": True,
+    "countLimit": 10,
+}
+TARGET_MIN = 0
+TARGET_MAX = 100
+SHARE_LIMIT_MIN = 5
+SHARE_LIMIT_MAX = 50
+COUNT_LIMIT_MIN = 5
+COUNT_LIMIT_MAX = 100
+
+# v3：角色 / 场景倾向要求 + 句式多样性（见 V3_CONTRACT.md §2.2）
+POLARITY_GROUPS = ("character", "scene")
+POLARITY_GROUP_LABELS = {"character": "角色", "scene": "场景"}
+DEFAULT_POLARITY_REQUIREMENT = {
+    "character": {"enabled": True, "targets": {"positive": 35, "neutral": 20, "negative": 45}},
+    "scene": {"enabled": True, "targets": {"positive": 20, "neutral": 20, "negative": 60}},
+}
+DEFAULT_SENTENCE_DIVERSITY = {"enabled": True, "windowSize": 5, "maxRepeat": 2}
+DIVERSITY_WINDOW_MIN = 3
+DIVERSITY_WINDOW_MAX = 20
+DIVERSITY_REPEAT_MIN = 1
+DIVERSITY_REPEAT_MAX = 10
+
+# 语料迁移时给缺失旧标签的条目兜底（正常旧种子都带齐标签）
+_LEGACY_FALLBACK_TAGS = {
+    "emotion": "平静",
+    "action": "躯干",
+    "expression": "面部整体",
+    "psyche": "认知",
+    "appearance": "容貌",
+    "scene": "氛围基调",
+    "imagery": "暗黑意象",
+}
+
+logger = logging.getLogger("zhangfa.storage")
+
+
+# ---------------------------------------------------------------------------
+# 错误类型（server 负责映射为 HTTP 状态码）
+# ---------------------------------------------------------------------------
+
+
+class StorageError(Exception):
+    """存储层错误基类；``status`` 为建议的 HTTP 状态码。"""
+
+    status = 500
+
+    def __init__(self, message: str, status: Optional[int] = None):
+        super().__init__(message)
+        if status is not None:
+            self.status = status
+
+
+class ValidationError(StorageError):
+    """输入不合法 → 400。"""
+
+    status = 400
+
+
+class ProjectFieldError(ValidationError):
+    """v2 新增字段不合法 → 422。
+
+    v1 既有字段的校验错误保持 400（已有客户端与测试依赖），只有
+    ``sentimentRequirement`` / ``repetition`` / ``rules.allowInformal``
+    这些 v2 字段的类型或范围错误使用 422（见 V2_CONTRACT.md V2-D）。
+    """
+
+    status = 422
+
+
+class NotFoundError(StorageError):
+    """资源不存在 → 404。"""
+
+    status = 404
+
+
+# ---------------------------------------------------------------------------
+# 基础工具
+# ---------------------------------------------------------------------------
+
+
+def now_iso() -> str:
+    """当前本地时间，带时区偏移的 ISO 8601 字符串（精确到秒）。"""
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def default_data_dir() -> Path:
+    """数据目录：ZHANGFA_DATA_DIR > %LOCALAPPDATA%\\Zhangfa > ~/.zhangfa。"""
+    env = (os.environ.get("ZHANGFA_DATA_DIR") or "").strip()
+    if env:
+        return Path(os.path.expandvars(os.path.expanduser(env))).resolve()
+    local = (os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or "").strip()
+    if local:
+        return (Path(local) / "Zhangfa").resolve()
+    return (Path.home() / ".zhangfa").resolve()
+
+
+def _unique_id(prefix: str, used: set) -> str:
+    for _ in range(200):
+        candidate = f"{prefix}_{uuid.uuid4().hex[:8]}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+    candidate = f"{prefix}_{uuid.uuid4().hex}"
+    used.add(candidate)
+    return candidate
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _coerce_bool(value: Any, label: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise ValidationError(f"{label} 必须为布尔值（true / false）")
+
+
+def _coerce_percent(value: Any, label: str) -> Any:
+    if not _is_number(value):
+        raise ValidationError(f"{label} 必须为 0–100 的数字")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValidationError(f"{label} 必须为 0–100 的数字")
+    if number < 0 or number > 100:
+        raise ValidationError(f"{label} 必须在 0–100 之间")
+    if number.is_integer():
+        return int(number)
+    return round(number, 2)
+
+
+_MISSING = object()
+
+
+def _coerce_v2_bool(value: Any, label: str) -> bool:
+    """v2 字段用的严格布尔校验（类型错误 → 422）。"""
+    if isinstance(value, bool):
+        return value
+    raise ProjectFieldError(f"{label} 必须为布尔值（true / false）")
+
+
+def _coerce_v2_int(value: Any, label: str, minimum: int, maximum: int) -> int:
+    """v2 字段用的严格整数校验：bool / 字符串 / 非整数 / 越界一律 422。"""
+    if isinstance(value, bool):
+        raise ProjectFieldError(f"{label} 必须为 {minimum}–{maximum} 的整数")
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        # JSON 中 25.0 与 25 数值等价，归一为 int 后再交给范围校验。
+        number = int(value)
+    else:
+        raise ProjectFieldError(f"{label} 必须为 {minimum}–{maximum} 的整数")
+    if number < minimum or number > maximum:
+        raise ProjectFieldError(f"{label} 必须在 {minimum}–{maximum} 之间")
+    return number
+
+
+def _normalize_sentiment(enabled: dict, targets: dict) -> tuple[dict, dict]:
+    """归一 v2 词性占比：中性强制启用；启用项目标按最大余数归一为合计 100 的整数；未启用项置 0。
+
+    - 启用项目标之和 > 0：最大余数法；余数相同按 positive → neutral → negative 的固定顺序，结果确定。
+    - 启用项目标全为 0（边界输入）：在启用项之间均分 100，保证合计仍为 100 且至少中性启用。
+    """
+    normalized_enabled = {
+        "positive": bool(enabled.get("positive", DEFAULT_SENTIMENT_ENABLED["positive"])),
+        "neutral": True,
+        "negative": bool(enabled.get("negative", DEFAULT_SENTIMENT_ENABLED["negative"])),
+    }
+    active = [key for key in SENTIMENT_KEYS if normalized_enabled[key]]
+    normalized_targets = {key: 0 for key in SENTIMENT_KEYS}
+
+    weights: dict[str, int] = {}
+    for key in active:
+        raw = targets.get(key, DEFAULT_SENTIMENT_TARGETS[key])
+        try:
+            weights[key] = max(0, int(raw))
+        except (TypeError, ValueError, OverflowError):
+            weights[key] = 0
+    total = sum(weights.values())
+
+    if total <= 0:
+        base, extra = divmod(100, len(active))
+        for index, key in enumerate(active):
+            normalized_targets[key] = base + (1 if index < extra else 0)
+        return normalized_enabled, normalized_targets
+
+    floors: dict[str, int] = {}
+    remainders: dict[str, float] = {}
+    for key in active:
+        exact = weights[key] * 100 / total
+        floors[key] = int(math.floor(exact))
+        remainders[key] = exact - floors[key]
+    leftover = 100 - sum(floors.values())
+    order = sorted(active, key=lambda key: (-remainders[key], SENTIMENT_KEYS.index(key)))
+    for key in order[:leftover]:
+        floors[key] += 1
+    for key in active:
+        normalized_targets[key] = floors[key]
+    return normalized_enabled, normalized_targets
+
+
+def _normalize_polarity_targets(targets: dict) -> dict:
+    """v3 角色/场景倾向三桶目标归一：最大余数法合计 100；合计为 0 时 34/33/33。
+
+    与 engine._largest_remainder 口径一致：余数相同按 positive → neutral → negative 的固定顺序。
+    """
+    weights = {key: int(targets.get(key, 0)) for key in SENTIMENT_KEYS}
+    total = sum(weights.values())
+    if total <= 0:
+        return {"positive": 34, "neutral": 33, "negative": 33}
+    floors: dict[str, int] = {}
+    remainders: dict[str, float] = {}
+    for key in SENTIMENT_KEYS:
+        exact = weights[key] * 100 / total
+        base = int(math.floor(exact + 1e-9))
+        floors[key] = base
+        remainders[key] = exact - base
+    leftover = 100 - sum(floors.values())
+    order = sorted(SENTIMENT_KEYS, key=lambda key: (-remainders[key], SENTIMENT_KEYS.index(key)))
+    for key in order[:leftover]:
+        floors[key] += 1
+    return {key: floors[key] for key in SENTIMENT_KEYS}
+
+
+# ---------------------------------------------------------------------------
+# Project 校验 / 规范化
+# ---------------------------------------------------------------------------
+
+
+def validate_project(payload: Any) -> dict:
+    """校验并规范化 Project；不合法时抛出 ``ValidationError``（中文提示）。
+
+    返回的 dict 仅包含契约中的 Project 字段（不含 ``updatedAt``，由调用方设置）。
+    缺失的可选字段使用合理默认值；类型错误则明确拒绝。
+    """
+    if not isinstance(payload, dict):
+        raise ValidationError("项目数据格式不正确：应为 JSON 对象")
+
+    # title / chapterLabel
+    title = payload.get("title", "")
+    if title is None:
+        title = ""
+    if not isinstance(title, str):
+        raise ValidationError("项目标题（title）必须为字符串")
+    title = title.strip()
+    if len(title) > MAX_TITLE_CHARS:
+        raise ValidationError(f"项目标题过长（最多 {MAX_TITLE_CHARS} 字）")
+
+    chapter_label = payload.get("chapterLabel", "")
+    if chapter_label is None:
+        chapter_label = ""
+    if not isinstance(chapter_label, str):
+        raise ValidationError("章节名（chapterLabel）必须为字符串")
+    chapter_label = chapter_label.strip()
+    if len(chapter_label) > MAX_CHAPTER_CHARS:
+        raise ValidationError(f"章节名过长（最多 {MAX_CHAPTER_CHARS} 字）")
+
+    # article（保留原始换行与空白，不 strip）
+    article = payload.get("article", "")
+    if article is None:
+        article = ""
+    if not isinstance(article, str):
+        raise ValidationError("文章内容（article）必须为字符串")
+    if len(article) > MAX_ARTICLE_CHARS:
+        raise ValidationError(f"文章过长（最多 {MAX_ARTICLE_CHARS} 字）")
+
+    # polarityRequirement（v3）：缺省整段补默认；提供时严格校验类型/范围（422）并按最大余数法归一
+    # v4：character.targets 同时作为「新角色 / 缺省 polarityTargets」的默认目标，故先于 characters 解析。
+    raw_polarity = payload.get("polarityRequirement", _MISSING)
+    if raw_polarity is _MISSING:
+        raw_polarity = {}
+    elif not isinstance(raw_polarity, dict):
+        raise ProjectFieldError("角色与场景倾向要求（polarityRequirement）必须为对象")
+    polarity_requirement: dict = {}
+    for group in POLARITY_GROUPS:
+        group_label = POLARITY_GROUP_LABELS[group]
+        group_defaults = DEFAULT_POLARITY_REQUIREMENT[group]
+        raw_group = raw_polarity.get(group, _MISSING)
+        if raw_group is _MISSING:
+            raw_group = {}
+        elif not isinstance(raw_group, dict):
+            raise ProjectFieldError(f"倾向要求「{group_label}（{group}）」必须为对象")
+        group_enabled = _coerce_v2_bool(
+            raw_group.get("enabled", group_defaults["enabled"]),
+            f"{group_label}倾向目标开关（polarityRequirement.{group}.enabled）",
+        )
+        raw_polarity_targets = raw_group.get("targets", _MISSING)
+        if raw_polarity_targets is _MISSING:
+            raw_polarity_targets = {}
+        elif not isinstance(raw_polarity_targets, dict):
+            raise ProjectFieldError(
+                f"{group_label}倾向目标（polarityRequirement.{group}.targets）必须为对象"
+            )
+        group_targets: dict = {}
+        for key in SENTIMENT_KEYS:
+            group_targets[key] = _coerce_v2_int(
+                raw_polarity_targets.get(key, group_defaults["targets"][key]),
+                f"{group_label}倾向目标「{SENTIMENT_LABELS[key]}（{key}）」",
+                TARGET_MIN,
+                TARGET_MAX,
+            )
+        polarity_requirement[group] = {
+            "enabled": group_enabled,
+            "targets": _normalize_polarity_targets(group_targets),
+        }
+
+    # characters（v4：每个角色带 polarityEnabled / polarityTargets）
+    raw_chars = payload.get("characters", [])
+    if raw_chars is None:
+        raw_chars = []
+    if not isinstance(raw_chars, list):
+        raise ValidationError("角色列表（characters）必须为数组")
+    if len(raw_chars) > MAX_CHARACTERS:
+        raise ValidationError(f"角色数量过多（最多 {MAX_CHARACTERS} 个）")
+    characters: list[dict] = []
+    used_ids: set = set()
+    seen_names: set = set()
+    for index, item in enumerate(raw_chars):
+        if not isinstance(item, dict):
+            raise ValidationError(f"第 {index + 1} 个角色格式不正确：应为对象")
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValidationError(f"第 {index + 1} 个角色缺少名称")
+        name = name.strip()
+        if len(name) > MAX_NAME_CHARS:
+            raise ValidationError(f"第 {index + 1} 个角色名称过长（最多 {MAX_NAME_CHARS} 字）")
+        if name in seen_names:
+            # 同名角色去重，保留先出现的一个
+            continue
+        char_id = item.get("id")
+        if not isinstance(char_id, str) or not char_id.strip():
+            char_id = _unique_id("char", used_ids)
+        else:
+            char_id = char_id.strip()
+            if char_id in used_ids:
+                char_id = _unique_id("char", used_ids)
+        used_ids.add(char_id)
+        seen_names.add(name)
+        # v4：逐角色倾向开关（缺省 true）与逐角色三桶目标（缺省沿用组级 character.targets）
+        raw_polarity_enabled = item.get("polarityEnabled", _MISSING)
+        if raw_polarity_enabled is _MISSING:
+            polarity_enabled = True
+        else:
+            polarity_enabled = _coerce_v2_bool(
+                raw_polarity_enabled,
+                f"第 {index + 1} 个角色「{name}」的倾向判定开关（polarityEnabled）",
+            )
+        raw_character_targets = item.get("polarityTargets", _MISSING)
+        if raw_character_targets is _MISSING:
+            character_targets = dict(polarity_requirement["character"]["targets"])
+        else:
+            if not isinstance(raw_character_targets, dict):
+                raise ProjectFieldError(
+                    f"第 {index + 1} 个角色「{name}」的倾向目标（polarityTargets）必须为对象"
+                )
+            parsed_character_targets: dict = {}
+            for key in SENTIMENT_KEYS:
+                if key not in raw_character_targets:
+                    raise ProjectFieldError(
+                        f"第 {index + 1} 个角色「{name}」的倾向目标（polarityTargets）"
+                        f"缺少「{SENTIMENT_LABELS[key]}（{key}）」"
+                    )
+                parsed_character_targets[key] = _coerce_v2_int(
+                    raw_character_targets[key],
+                    f"第 {index + 1} 个角色「{name}」的倾向目标「{SENTIMENT_LABELS[key]}（{key}）」",
+                    TARGET_MIN,
+                    TARGET_MAX,
+                )
+            character_targets = _normalize_polarity_targets(parsed_character_targets)
+        characters.append(
+            {
+                "id": char_id,
+                "name": name,
+                "polarityEnabled": polarity_enabled,
+                "polarityTargets": character_targets,
+            }
+        )
+    if len(characters) > MAX_CHARACTERS:
+        raise ValidationError(f"角色数量过多（最多 {MAX_CHARACTERS} 个）")
+
+    # toggles
+    raw_toggles = payload.get("toggles", {})
+    if raw_toggles is None:
+        raw_toggles = {}
+    if not isinstance(raw_toggles, dict):
+        raise ValidationError("要素开关（toggles）必须为对象")
+    toggles = {
+        key: _coerce_bool(raw_toggles.get(key, DEFAULT_TOGGLES[key]), f"要素开关「{key}」")
+        for key in TOGGLE_KEYS
+    }
+
+    # shares
+    raw_shares = payload.get("shares", {})
+    if raw_shares is None:
+        raw_shares = {}
+    if not isinstance(raw_shares, dict):
+        raise ValidationError("要素占比（shares）必须为对象")
+    shares = {}
+    for key in ELEMENT_KEYS:
+        shares[key] = _coerce_percent(raw_shares.get(key, DEFAULT_SHARES[key]), f"要素占比「{key}」")
+    if sum(float(shares[key]) for key in ELEMENT_KEYS) <= 0:
+        raise ValidationError("要素占比合计必须大于 0")
+
+    # rules
+    raw_rules = payload.get("rules", {})
+    if raw_rules is None:
+        raw_rules = {}
+    if not isinstance(raw_rules, dict):
+        raise ValidationError("写作规则（rules）必须为对象")
+    name_position = raw_rules.get("namePosition", DEFAULT_RULES["namePosition"])
+    if name_position is None:
+        name_position = DEFAULT_RULES["namePosition"]
+    if not isinstance(name_position, str) or name_position not in ("before", "after"):
+        raise ValidationError("角色名位置（namePosition）只能是 before 或 after")
+    rules = {
+        "pureDialogue": _coerce_bool(raw_rules.get("pureDialogue", DEFAULT_RULES["pureDialogue"]), "纯对话模式"),
+        "nameTag": _coerce_bool(raw_rules.get("nameTag", DEFAULT_RULES["nameTag"]), "角色名标注"),
+        "namePosition": name_position,
+        "attachAction": _coerce_bool(raw_rules.get("attachAction", DEFAULT_RULES["attachAction"]), "名字附加动作"),
+        "attachAdjective": _coerce_bool(
+            raw_rules.get("attachAdjective", DEFAULT_RULES["attachAdjective"]), "名字附加形容词"
+        ),
+        "allowInformal": _coerce_v2_bool(
+            raw_rules.get("allowInformal", DEFAULT_RULES["allowInformal"]), "允许非正式表达（allowInformal）"
+        ),
+    }
+
+    # sentimentRequirement（v2）：缺省整段补默认；提供时严格校验类型/范围（422）再归一
+    raw_sentiment = payload.get("sentimentRequirement", _MISSING)
+    if raw_sentiment is _MISSING:
+        sentiment_enabled = dict(DEFAULT_SENTIMENT_ENABLED)
+        sentiment_targets = dict(DEFAULT_SENTIMENT_TARGETS)
+    else:
+        if not isinstance(raw_sentiment, dict):
+            raise ProjectFieldError("词性占比要求（sentimentRequirement）必须为对象")
+        raw_enabled = raw_sentiment.get("enabled", _MISSING)
+        if raw_enabled is _MISSING:
+            sentiment_enabled = dict(DEFAULT_SENTIMENT_ENABLED)
+        else:
+            if not isinstance(raw_enabled, dict):
+                raise ProjectFieldError("词性占比开关（sentimentRequirement.enabled）必须为对象")
+            sentiment_enabled = {}
+            for key in SENTIMENT_KEYS:
+                if key in raw_enabled:
+                    sentiment_enabled[key] = _coerce_v2_bool(
+                        raw_enabled[key], f"词性占比开关「{SENTIMENT_LABELS[key]}（{key}）」"
+                    )
+                else:
+                    sentiment_enabled[key] = DEFAULT_SENTIMENT_ENABLED[key]
+        raw_targets = raw_sentiment.get("targets", _MISSING)
+        if raw_targets is _MISSING:
+            sentiment_targets = dict(DEFAULT_SENTIMENT_TARGETS)
+        else:
+            if not isinstance(raw_targets, dict):
+                raise ProjectFieldError("词性占比目标（sentimentRequirement.targets）必须为对象")
+            sentiment_targets = {}
+            for key in SENTIMENT_KEYS:
+                if key in raw_targets:
+                    sentiment_targets[key] = _coerce_v2_int(
+                        raw_targets[key],
+                        f"词性占比目标「{SENTIMENT_LABELS[key]}（{key}）」",
+                        TARGET_MIN,
+                        TARGET_MAX,
+                    )
+                else:
+                    sentiment_targets[key] = DEFAULT_SENTIMENT_TARGETS[key]
+    sentiment_enabled, sentiment_targets = _normalize_sentiment(sentiment_enabled, sentiment_targets)
+
+    # sentenceDiversity（v3）：缺省整段补默认；windowSize 3–20；maxRepeat 1–10
+    # v4：maxRepeat 以 windowSize−1 为上限自动夹紧（旧值 3/3 等归一为 3/2，不再 422）
+    raw_diversity = payload.get("sentenceDiversity", _MISSING)
+    if raw_diversity is _MISSING:
+        sentence_diversity = dict(DEFAULT_SENTENCE_DIVERSITY)
+    else:
+        if not isinstance(raw_diversity, dict):
+            raise ProjectFieldError("句式多样性设置（sentenceDiversity）必须为对象")
+        sentence_diversity = {
+            "enabled": _coerce_v2_bool(
+                raw_diversity.get("enabled", DEFAULT_SENTENCE_DIVERSITY["enabled"]),
+                "句式多样性开关（sentenceDiversity.enabled）",
+            ),
+            "windowSize": _coerce_v2_int(
+                raw_diversity.get("windowSize", DEFAULT_SENTENCE_DIVERSITY["windowSize"]),
+                "句式多样性窗口大小（sentenceDiversity.windowSize）",
+                DIVERSITY_WINDOW_MIN,
+                DIVERSITY_WINDOW_MAX,
+            ),
+            "maxRepeat": _coerce_v2_int(
+                raw_diversity.get("maxRepeat", DEFAULT_SENTENCE_DIVERSITY["maxRepeat"]),
+                "句式多样性重复上限（sentenceDiversity.maxRepeat）",
+                DIVERSITY_REPEAT_MIN,
+                DIVERSITY_REPEAT_MAX,
+            ),
+        }
+        sentence_diversity["maxRepeat"] = min(
+            sentence_diversity["maxRepeat"], sentence_diversity["windowSize"] - 1
+        )
+
+    # repetition（v2）：缺省整段补默认；提供时严格校验类型/范围（422），不做静默夹紧
+    raw_repetition = payload.get("repetition", _MISSING)
+    if raw_repetition is _MISSING:
+        repetition = dict(DEFAULT_REPETITION)
+    else:
+        if not isinstance(raw_repetition, dict):
+            raise ProjectFieldError("用词复用设置（repetition）必须为对象")
+        repetition = {
+            "shareEnabled": _coerce_v2_bool(
+                raw_repetition.get("shareEnabled", DEFAULT_REPETITION["shareEnabled"]),
+                "单类词频占比开关（repetition.shareEnabled）",
+            ),
+            "shareLimit": _coerce_v2_int(
+                raw_repetition.get("shareLimit", DEFAULT_REPETITION["shareLimit"]),
+                "单类词频占比上限（shareLimit）",
+                SHARE_LIMIT_MIN,
+                SHARE_LIMIT_MAX,
+            ),
+            "countEnabled": _coerce_v2_bool(
+                raw_repetition.get("countEnabled", DEFAULT_REPETITION["countEnabled"]),
+                "单词重复次数开关（repetition.countEnabled）",
+            ),
+            "countLimit": _coerce_v2_int(
+                raw_repetition.get("countLimit", DEFAULT_REPETITION["countLimit"]),
+                "单词重复次数上限（countLimit）",
+                COUNT_LIMIT_MIN,
+                COUNT_LIMIT_MAX,
+            ),
+        }
+
+    return {
+        "title": title,
+        "chapterLabel": chapter_label,
+        "article": article,
+        "characters": characters,
+        "toggles": toggles,
+        "shares": shares,
+        "sentimentRequirement": {"enabled": sentiment_enabled, "targets": sentiment_targets},
+        "polarityRequirement": polarity_requirement,
+        "repetition": repetition,
+        "rules": rules,
+        "sentenceDiversity": sentence_diversity,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Lexicon 校验 / 规范化
+# ---------------------------------------------------------------------------
+
+
+def validate_lexicon(entries: Any) -> list[dict]:
+    """校验并规范化 v3 词库（7 库 / 5 级极性 / 8 词性）。
+
+    仅接受 v3 schema：旧版 sentiment / modality / modalityKind 字段一律拒绝（旧数据只在
+    Storage 载入迁移时兼容）。返回只含白名单字段的新列表，不修改入参；重复词按
+    (category, word) 判定（同库同词不重复，跨库允许同词）。
+    """
+    if not isinstance(entries, list):
+        raise ValidationError("词库（lexicon）必须为数组")
+    if len(entries) > MAX_LEXICON_ENTRIES:
+        raise ValidationError(f"词库条目不能超过 {MAX_LEXICON_ENTRIES} 条")
+
+    result: list[dict] = []
+    seen_pairs: set = set()
+    for index, raw in enumerate(entries):
+        where = f"第 {index + 1} 条词条"
+        if not isinstance(raw, dict):
+            raise ValidationError(f"{where}必须为对象")
+
+        # 旧 schema（v1/v2）不再接受：只在 state 迁移时兼容读取
+        if "sentiment" in raw or "modalityKind" in raw or raw.get("category") == "modality":
+            raise ValidationError(
+                f"{where}使用旧版词库字段（sentiment/modality），v3 不再接受；"
+                "旧数据只通过 state 迁移兼容，请提交 v3 schema"
+            )
+
+        entry_id = raw.get("id")
+        if not isinstance(entry_id, str) or not entry_id.strip():
+            raise ValidationError(f"{where}缺少必填字段「id」")
+        entry_id = entry_id.strip()
+        if len(entry_id) > 120:
+            raise ValidationError(f"{where}的「id」不能超过 120 个字符")
+
+        raw_word = raw.get("word")
+        if not isinstance(raw_word, str) or not raw_word.strip():
+            raise ValidationError(f"{where}缺少必填字段「word」")
+        word = raw_word.strip()
+        if len(word) > MAX_WORD_CHARS:
+            raise ValidationError(f"{where}的「word」不能超过 {MAX_WORD_CHARS} 个字符")
+
+        category = raw.get("category")
+        if category not in CATEGORIES:
+            raise ValidationError(
+                f"{where}分类（category）非法：{category!r}；应为 {'/'.join(CATEGORIES)}"
+            )
+
+        word_class = raw.get("wordClass")
+        if word_class not in WORD_CLASSES:
+            raise ValidationError(
+                f"{where}词性（wordClass）非法：{word_class!r}；应为 {'/'.join(WORD_CLASSES)}"
+            )
+
+        polarity = raw.get("polarity")
+        if category in POLARITY_CATEGORIES:
+            if polarity not in POLARITIES:
+                raise ValidationError(
+                    f"{where}「{CATEGORY_LABELS[category]}」库缺少合法极性（polarity）：{polarity!r}；"
+                    f"应为 {'/'.join(POLARITIES)}"
+                )
+        else:
+            if polarity is not None:
+                raise ValidationError(
+                    f"{where}「{CATEGORY_LABELS[category]}」库不使用极性，polarity 必须为 null"
+                )
+
+        tag_field = TAG_FIELDS[category]
+        for other_field in TAG_ENUMS:
+            if other_field != tag_field and raw.get(other_field) is not None:
+                raise ValidationError(
+                    f"{where}「{CATEGORY_LABELS[category]}」库不应带标签字段「{other_field}」"
+                )
+        tag_value = raw.get(tag_field)
+        if tag_value not in TAG_ENUMS[tag_field]:
+            raise ValidationError(
+                f"{where}标签「{tag_field}」非法：{tag_value!r}；应为 {'/'.join(TAG_ENUMS[tag_field])}"
+            )
+
+        composite = raw.get("compositeAction", False)
+        if not isinstance(composite, bool):
+            raise ValidationError(f"{where}的「compositeAction」必须为布尔值（true / false）")
+        if composite and category != "action":
+            raise ValidationError(f"{where}只有动作库（action）可设置 compositeAction=true")
+
+        context_sensitive = raw.get("contextSensitive", False)
+        if not isinstance(context_sensitive, bool):
+            raise ValidationError(f"{where}的「contextSensitive」必须为布尔值（true / false）")
+        if context_sensitive and category not in POLARITY_CATEGORIES:
+            raise ValidationError(
+                f"{where}「{CATEGORY_LABELS[category]}」库不使用极性，不能开启 contextSensitive"
+            )
+
+        context_positive = None
+        context_negative = None
+        if context_sensitive:
+            for field, label in (
+                ("contextPositive", "正面语境例句"),
+                ("contextNegative", "负面语境例句"),
+            ):
+                value = raw.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValidationError(
+                        f"{where}开启 contextSensitive 时「{field}」（{label}）必填且不能为空"
+                    )
+                value = value.strip()
+                if len(value) > MAX_CONTEXT_CHARS:
+                    raise ValidationError(
+                        f"{where}的「{field}」（{label}）不能超过 {MAX_CONTEXT_CHARS} 字"
+                    )
+                if field == "contextPositive":
+                    context_positive = value
+                else:
+                    context_negative = value
+
+        speech_act = raw.get("speechAct")
+        if speech_act is not None and speech_act not in SPEECH_ACTS:
+            raise ValidationError(
+                f"{where}言语行为（speechAct）非法：{speech_act!r}；应为 {'/'.join(SPEECH_ACTS)}"
+            )
+
+        builtin = raw.get("builtin", False)
+        if not isinstance(builtin, bool):
+            raise ValidationError(f"{where}的「builtin」必须为布尔值（true / false）")
+
+        note = raw.get("note")
+        if note is not None and not isinstance(note, str):
+            raise ValidationError(f"{where}的「note」必须为字符串")
+        note = (note or "").strip()
+        if len(note) > MAX_NOTE_CHARS:
+            raise ValidationError(f"{where}的「note」不能超过 {MAX_NOTE_CHARS} 字")
+
+        pair = (category, word)
+        if pair in seen_pairs:
+            raise ValidationError(
+                f"词库中存在重复词条：「{word}」（{CATEGORY_LABELS[category]} / {category}）"
+            )
+        seen_pairs.add(pair)
+
+        entry: dict = {
+            "id": entry_id,
+            "word": word,
+            "category": category,
+            "wordClass": word_class,
+            "polarity": polarity,
+            tag_field: tag_value,
+            "contextSensitive": context_sensitive,
+            "contextPositive": context_positive,
+            "contextNegative": context_negative,
+            "speechAct": speech_act,
+            "builtin": builtin,
+        }
+        if composite:
+            entry["compositeAction"] = True
+        if note:
+            entry["note"] = note
+        result.append(entry)
+
+    return result
+
+# ---------------------------------------------------------------------------
+# 旧词库迁移（v1/v2 → v3，见 V3_CONTRACT.md §2.4）
+# ---------------------------------------------------------------------------
+
+
+def _is_legacy_lexicon_entry(raw: Any) -> bool:
+    """是否旧 v1/v2 形态词条（带 sentiment / modalityKind，或旧类目 modality）。"""
+    return isinstance(raw, dict) and (
+        "sentiment" in raw or "modalityKind" in raw or raw.get("category") == "modality"
+    )
+
+
+def _build_v3_entry(
+    *,
+    entry_id: str,
+    word: str,
+    category: str,
+    word_class: str,
+    polarity: Optional[str],
+    tag: str,
+    composite: bool = False,
+    context_sensitive: bool = False,
+    context_positive: Optional[str] = None,
+    context_negative: Optional[str] = None,
+    speech_act: Optional[str] = None,
+    builtin: bool = False,
+    note: Optional[str] = None,
+) -> dict:
+    """按固定字段顺序组装一条 v3 词条（迁移 / seed 归一 / reset 共用）。"""
+    entry: dict = {
+        "id": entry_id,
+        "word": word,
+        "category": category,
+        "wordClass": word_class,
+        "polarity": polarity,
+        TAG_FIELDS[category]: tag,
+        "contextSensitive": bool(context_sensitive),
+        "contextPositive": context_positive if context_sensitive else None,
+        "contextNegative": context_negative if context_sensitive else None,
+        "speechAct": speech_act,
+        "builtin": bool(builtin),
+    }
+    if composite and category == "action":
+        entry["compositeAction"] = True
+    if note:
+        entry["note"] = note
+    return entry
+
+
+def _legacy_entry_to_v3(raw: Any) -> Optional[dict]:
+    """把单条 v1/v2 旧词条（emotion/action/modality/scene + sentiment）映射为 v3。
+
+    映射：modality 神态/语气 → expression（神态→面部整体，语气→口唇），心理 → psyche（认知）；
+    sentiment positive→weak_positive、negative→weak_negative、neutral→neutral（非极性库 → null）；
+    bodyPart 手部→手臂手部、全身→躯干+compositeAction=true、发声→头部；scene 五类 → 六类；
+    emotionTag 复杂 → 矛盾/纠结；无法识别的标签回退到该库默认标签。
+    """
+    if not isinstance(raw, dict):
+        return None
+    category = raw.get("category")
+    word = str(raw.get("word") or "").strip()[:MAX_WORD_CHARS]
+    if not word or category not in LEGACY_CATEGORIES:
+        return None
+
+    polarity: Optional[str] = None
+    composite = False
+    if category == "emotion":
+        new_category = "emotion"
+        raw_tag = raw.get("emotionTag")
+        tag = LEGACY_EMOTION_TAGS.get(raw_tag, raw_tag)
+        if tag not in EMOTION_TAGS:
+            tag = _LEGACY_FALLBACK_TAGS["emotion"]
+    elif category == "action":
+        new_category = "action"
+        polarity = LEGACY_SENTIMENT_POLARITY.get(raw.get("sentiment"), "neutral")
+        body_part = raw.get("bodyPart")
+        if body_part == "全身":
+            composite = True
+        body_part = LEGACY_BODY_PARTS.get(body_part, body_part)
+        tag = body_part if body_part in BODY_PARTS else _LEGACY_FALLBACK_TAGS["action"]
+    elif category == "modality":
+        kind = raw.get("modalityKind")
+        if kind == "心理":
+            new_category = "psyche"
+            tag = raw.get("psycheDimension")
+            if tag not in PSYCHE_DIMENSIONS:
+                tag = "认知"
+        else:
+            new_category = "expression"
+            polarity = LEGACY_SENTIMENT_POLARITY.get(raw.get("sentiment"), "neutral")
+            tag = raw.get("expressionRegion")
+            if tag not in EXPRESSION_REGIONS:
+                tag = LEGACY_EXPRESSION_REGIONS.get(kind, "面部整体")
+    else:  # scene
+        new_category = "scene"
+        polarity = LEGACY_SENTIMENT_POLARITY.get(raw.get("sentiment"), "neutral")
+        kind = raw.get("sceneKind")
+        tag = LEGACY_SCENE_KINDS.get(kind, kind)
+        if tag not in SCENE_KINDS:
+            tag = _LEGACY_FALLBACK_TAGS["scene"]
+
+    word_class = raw.get("wordClass")
+    if word_class not in WORD_CLASSES:
+        word_class = "名词"
+    entry_id = raw.get("id")
+    if not isinstance(entry_id, str) or not entry_id.strip():
+        digest = hashlib.sha1(f"{new_category}|{word}".encode("utf-8")).hexdigest()[:12]
+        entry_id = f"legacy_{digest}"
+    entry_id = entry_id.strip()[:120]
+    note = str(raw.get("note") or "").strip()[:MAX_NOTE_CHARS] or None
+    return _build_v3_entry(
+        entry_id=entry_id,
+        word=word,
+        category=new_category,
+        word_class=word_class,
+        polarity=polarity,
+        tag=tag,
+        composite=composite,
+        builtin=bool(raw.get("builtin", False)),
+        note=note,
+    )
+
+
+def _new_seed_entry_to_v3(raw: Any) -> Optional[dict]:
+    """把已是 v3 形态的条目（新 seed / 已升级 state）整理成统一字段顺序。
+
+    对缺失/非法的可选字段做防御性兜底（不抛错）：新 seed 与旧 v3 state 都走这里。
+    """
+    if not isinstance(raw, dict):
+        return None
+    category = raw.get("category")
+    word = str(raw.get("word") or "").strip()[:MAX_WORD_CHARS]
+    if not word or category not in CATEGORIES:
+        return None
+    tag_field = TAG_FIELDS[category]
+    tag = raw.get(tag_field)
+    if tag not in TAG_ENUMS[tag_field]:
+        tag = _LEGACY_FALLBACK_TAGS[category]
+
+    polarity = raw.get("polarity")
+    if category in POLARITY_CATEGORIES:
+        if polarity not in POLARITIES:
+            polarity = "neutral"
+    else:
+        polarity = None
+
+    word_class = raw.get("wordClass")
+    if word_class not in WORD_CLASSES:
+        word_class = "名词"
+    entry_id = raw.get("id")
+    if not isinstance(entry_id, str) or not entry_id.strip():
+        digest = hashlib.sha1(f"{category}|{word}".encode("utf-8")).hexdigest()[:12]
+        entry_id = f"seed_{digest}"
+    entry_id = entry_id.strip()[:120]
+
+    context_positive = raw.get("contextPositive")
+    context_negative = raw.get("contextNegative")
+    context_sensitive = raw.get("contextSensitive") is True
+    if context_sensitive:
+        if not isinstance(context_positive, str) or not context_positive.strip():
+            context_sensitive = False
+        elif not isinstance(context_negative, str) or not context_negative.strip():
+            context_sensitive = False
+    if context_sensitive:
+        context_positive = context_positive.strip()[:MAX_CONTEXT_CHARS]
+        context_negative = context_negative.strip()[:MAX_CONTEXT_CHARS]
+    else:
+        context_positive = None
+        context_negative = None
+
+    speech_act = raw.get("speechAct")
+    if speech_act not in SPEECH_ACTS:
+        speech_act = None
+    note = str(raw.get("note") or "").strip()[:MAX_NOTE_CHARS] or None
+    return _build_v3_entry(
+        entry_id=entry_id,
+        word=word,
+        category=category,
+        word_class=word_class,
+        polarity=polarity,
+        tag=tag,
+        composite=raw.get("compositeAction") is True,
+        context_sensitive=context_sensitive,
+        context_positive=context_positive,
+        context_negative=context_negative,
+        speech_act=speech_act,
+        builtin=bool(raw.get("builtin", True)),
+        note=note,
+    )
+
+
+def _seed_v3_entries() -> list[dict]:
+    """读取当前 seed 并归一为 v3 词条（按 (category, word) 去重；同词以先出现者为准）。"""
+    from backend.lexicon_seed import build_lexicon  # noqa: PLC0415
+
+    entries: list[dict] = []
+    seen_pairs: set = set()
+    for raw in build_lexicon():
+        entry = _new_seed_entry_to_v3(raw)
+        if entry is None:
+            continue
+        pair = (entry["category"], entry["word"])
+        if pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+        entries.append(entry)
+    if not entries:
+        raise StorageError(
+            "内置词库种子尚未升级到 v3（lexicon_seed 未提供 7 库新词条），无法迁移或初始化词库"
+        )
+    return entries
+
+
+def _seed_version() -> str:
+    """新数据 / 迁移后写入的 lexiconSeedVersion：取自当前 seed（v4 定稿后为 "4.0.0"）。
+
+    迁移以「state marker != 本版本」为触发条件：保留「新数据 seed 版本从 seed 取」的
+    v3 语义，可避免 seed 尚未升级时把 marker 提前写成 4.0.0 而导致 v4 新词不再补入。
+    """
+    from backend.lexicon_seed import DEFAULT_LEXICON_VERSION as seed_version  # noqa: PLC0415
+
+    return str(seed_version or DEFAULT_LEXICON_VERSION)
+
+
+def _migrate_project_to_v4(raw_project: Any) -> tuple[Any, bool]:
+    """v3 及更早项目 → v4 形态（读 state 时调用；幂等；不修改入参）。
+
+    判定（V4_CONTRACT.md §2.2）：``characters`` 中任一角色缺 ``polarityEnabled`` 或
+    ``polarityTargets`` → 视为 v3 及更早项目：
+
+    - 为每个角色写入 ``polarityEnabled=True``、``polarityTargets=旧
+      polarityRequirement.character.targets``（规范化 100）；
+    - 把组级 ``polarityRequirement.character.enabled`` 置 True（旧组总闸是弃用语义，
+      升级后每个已有角色立即参与判定；组 targets 保留，作为新角色默认目标）；
+    - ``sentenceDiversity`` 的 ``maxRepeat >= windowSize`` 由 ``validate_project`` 夹为
+      ``windowSize - 1``（3/3 → 3/2）。
+
+    返回 ``(project, migrated)``；``migrated=True`` 时由 ``_ensure_loaded`` 原子写回。
+    """
+    if not isinstance(raw_project, dict):
+        return raw_project, False
+    raw_chars = raw_project.get("characters")
+    if not isinstance(raw_chars, list):
+        return raw_project, False
+    legacy = any(
+        isinstance(item, dict)
+        and ("polarityEnabled" not in item or "polarityTargets" not in item)
+        for item in raw_chars
+    )
+    if not legacy:
+        return raw_project, False
+
+    migrated = copy.deepcopy(raw_project)
+    # 旧组 targets（v3 已归一到 100；缺失/异常桶按默认值兜底），再统一归一到 100。
+    default_targets = DEFAULT_POLARITY_REQUIREMENT["character"]["targets"]
+    raw_polarity = raw_project.get("polarityRequirement")
+    raw_group = raw_polarity.get("character") if isinstance(raw_polarity, dict) else None
+    raw_targets = raw_group.get("targets") if isinstance(raw_group, dict) else None
+    old_targets: dict = {}
+    for key in SENTIMENT_KEYS:
+        value = (
+            raw_targets.get(key, default_targets[key])
+            if isinstance(raw_targets, dict)
+            else default_targets[key]
+        )
+        if isinstance(value, bool) or not isinstance(value, int) or value < TARGET_MIN or value > TARGET_MAX:
+            value = default_targets[key]
+        old_targets[key] = value
+    group_targets = _normalize_polarity_targets(old_targets)
+
+    for item in migrated["characters"]:
+        if not isinstance(item, dict):
+            continue  # 非法结构交给 validate_project 报错
+        item["polarityEnabled"] = True
+        item["polarityTargets"] = dict(group_targets)
+
+    polarity_requirement = migrated.get("polarityRequirement")
+    if not isinstance(polarity_requirement, dict):
+        polarity_requirement = {}
+        migrated["polarityRequirement"] = polarity_requirement
+    character_group = polarity_requirement.get("character")
+    if not isinstance(character_group, dict):
+        character_group = {}
+        polarity_requirement["character"] = character_group
+    character_group["enabled"] = True
+    return migrated, True
+
+
+def _sentence_diversity_needs_v4_clamp(raw_project: Any) -> bool:
+    """旧项目 ``sentenceDiversity.maxRepeat >= windowSize`` 时需要把夹紧结果落盘。
+
+    ``_migrate_project_to_v4`` 只在角色缺 v4 字段时触发；若角色字段已齐、但句式多样性
+    仍是旧语义（例如手工/旧插件写出的 3/3），读取时同样应得到 3/2 并写回，这样迁移
+    幂等、下次加载不再重复。非法值交给 ``validate_project`` 报错。
+    """
+    if not isinstance(raw_project, dict):
+        return False
+    raw_diversity = raw_project.get("sentenceDiversity")
+    if not isinstance(raw_diversity, dict):
+        return False
+    window = raw_diversity.get("windowSize")
+    repeat = raw_diversity.get("maxRepeat")
+    if isinstance(window, bool) or not isinstance(window, int):
+        return False
+    if isinstance(repeat, bool) or not isinstance(repeat, int):
+        return False
+    return repeat >= window
+
+
+def _migrate_lexicon_to_v3(lexicon: Any, seed_entries: list[dict]) -> list[dict]:
+    """把 state 里的旧词库迁移为 v3（幂等：已是 v3 形态的条目原样归一保留）。
+
+    - 旧 v1/v2 条目（sentiment / modalityKind / 旧类目）→ 经映射转 v3；
+    - builtin=true 的旧内置词：若新 seed 有同 (映射后 category, word) 的新词条，用新 seed 词条替换；
+    - builtin=false 的自拟 / 用户词条：绝不替换，只做形态转换后保留，且优先占用该 (category, word)；
+    - 再按 (category, word) 去重，并追加新 seed 中尚不存在的词条（补足全部新 seed 词）；
+    - 结果受 MAX_LEXICON_ENTRIES（5000）约束。
+    """
+    seed_by_pair: dict = {}
+    for entry in seed_entries:
+        pair = (entry["category"], entry["word"])
+        if pair not in seed_by_pair:
+            seed_by_pair[pair] = entry
+
+    merged: list[dict] = []
+    seen_pairs: set = set()
+    seen_ids: set = set()
+
+    def add(entry: Optional[dict]) -> None:
+        if entry is None or len(merged) >= MAX_LEXICON_ENTRIES:
+            return
+        pair = (entry["category"], entry["word"])
+        if pair in seen_pairs:
+            return
+        merged.append(entry)
+        seen_pairs.add(pair)
+        seen_ids.add(entry["id"])
+
+    for raw in lexicon if isinstance(lexicon, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        if _is_legacy_lexicon_entry(raw):
+            converted = _legacy_entry_to_v3(raw)
+            if converted is None:
+                continue
+            pair = (converted["category"], converted["word"])
+            if converted["builtin"] and pair in seed_by_pair:
+                add(copy.deepcopy(seed_by_pair[pair]))
+            else:
+                add(converted)
+        else:
+            add(_new_seed_entry_to_v3(raw))
+
+    for pair, seed_entry in seed_by_pair.items():
+        if len(merged) >= MAX_LEXICON_ENTRIES:
+            break
+        if pair in seen_pairs:
+            continue
+        entry = copy.deepcopy(seed_entry)
+        if entry["id"] in seen_ids:
+            # id 碰撞（旧自拟词与 seed 撞 id）：给 seed 词条换一个稳定 id，词本身仍补入
+            digest = hashlib.sha1(f"{pair[0]}|{pair[1]}".encode("utf-8")).hexdigest()[:12]
+            entry["id"] = f"seed_{digest}"
+        add(entry)
+
+    return merged
+
+# ---------------------------------------------------------------------------
+# 报告摘要 / 导出文件名
+# ---------------------------------------------------------------------------
+
+
+def summarize_report(report: Any) -> dict:
+    """把完整 Report 压缩为列表页使用的 ReportSummary。"""
+    if not isinstance(report, dict):
+        report = {}
+    title = report.get("projectTitle")
+    if not isinstance(title, str) or not title.strip():
+        title = report.get("title") if isinstance(report.get("title"), str) else ""
+    title = (title or "").strip() or DEFAULT_TITLE
+
+    chapter_label = report.get("chapterLabel")
+    if not isinstance(chapter_label, str):
+        chapter_label = ""
+
+    created_at = report.get("createdAt")
+    if not isinstance(created_at, str):
+        created_at = ""
+
+    score_raw = report.get("score", 0)
+    try:
+        score = int(round(float(score_raw)))
+    except (TypeError, ValueError):
+        score = 0
+    score = max(0, min(100, score))
+
+    verdict = report.get("verdict")
+    if not isinstance(verdict, str) or not verdict:
+        verdict = "off_track"
+    verdict_label = report.get("verdictLabel")
+    if not isinstance(verdict_label, str) or not verdict_label:
+        verdict_label = ""
+
+    word_count = report.get("wordCount", 0)
+    if not _is_number(word_count):
+        word_count = 0
+    word_count = int(word_count)
+
+    issues = report.get("issues")
+    issue_count = len(issues) if isinstance(issues, list) else 0
+
+    snapshot = report.get("articleSnapshot")
+    if not isinstance(snapshot, str):
+        snapshot = ""
+
+    return {
+        "id": str(report.get("id") or ""),
+        "title": title,
+        "chapterLabel": chapter_label,
+        "createdAt": created_at,
+        "score": score,
+        "verdict": verdict,
+        "verdictLabel": verdict_label,
+        "wordCount": word_count,
+        "issueCount": issue_count,
+        "excerpt": make_excerpt(snapshot),
+    }
+
+
+def make_excerpt(text: str, limit: int = 72) -> str:
+    compact = re.sub(r"\s+", " ", text or "").strip()
+    if len(compact) <= limit:
+        return compact
+    return compact[:limit].rstrip() + "…"
+
+
+_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
+
+
+def safe_filename_part(text: str, limit: int = 48) -> str:
+    cleaned = _INVALID_FILENAME_CHARS.sub("", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().strip(".")
+    cleaned = cleaned[:limit].strip().strip(".")
+    return cleaned or DEFAULT_TITLE
+
+
+def _new_report_id(used: set) -> str:
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    for _ in range(200):
+        candidate = f"rep_{stamp}_{uuid.uuid4().hex[:6]}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+    candidate = f"rep_{uuid.uuid4().hex}"
+    used.add(candidate)
+    return candidate
+
+
+def _finalize_report(report: Any, project: dict, used_ids: set) -> dict:
+    """为引擎报告补齐最小必要字段，并保证 id 唯一。"""
+    if not isinstance(report, dict):
+        raise StorageError("分析引擎返回了无效的报告数据")
+    report = copy.deepcopy(report)
+    rid = report.get("id")
+    if not isinstance(rid, str) or not rid.strip() or rid in used_ids:
+        rid = _new_report_id(used_ids)
+    rid = rid.strip()
+    used_ids.add(rid)
+    report["id"] = rid
+
+    created_at = report.get("createdAt")
+    if not isinstance(created_at, str) or not created_at.strip():
+        report["createdAt"] = now_iso()
+
+    title = report.get("projectTitle")
+    if not isinstance(title, str) or not title.strip():
+        report["projectTitle"] = project.get("title") or DEFAULT_TITLE
+    if not isinstance(report.get("chapterLabel"), str):
+        report["chapterLabel"] = project.get("chapterLabel", "")
+    if not isinstance(report.get("articleSnapshot"), str):
+        report["articleSnapshot"] = project.get("article", "")
+    if not isinstance(report.get("markdown"), str):
+        report["markdown"] = ""
+    if not isinstance(report.get("aiPrompt"), str):
+        report["aiPrompt"] = ""
+
+    score_raw = report.get("score", 0)
+    try:
+        score = int(round(float(score_raw)))
+    except (TypeError, ValueError):
+        score = 0
+    report["score"] = max(0, min(100, score))
+    return report
+
+
+# ---------------------------------------------------------------------------
+# 打开文件夹（尽力而为，不阻塞）
+# ---------------------------------------------------------------------------
+
+
+def open_folder(path: Any) -> bool:
+    """用系统文件管理器打开目录（尽力而为）；失败不抛异常。"""
+    target = str(path)
+    try:
+        if sys.platform == "win32":
+            try:
+                os.startfile(target)  # type: ignore[attr-defined]
+                return True
+            except OSError:
+                subprocess.Popen(["explorer.exe", target], close_fds=True)
+                return True
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", target], close_fds=True)
+            return True
+        subprocess.Popen(["xdg-open", target], close_fds=True)
+        return True
+    except Exception:  # noqa: BLE001 - 尽力而为
+        logger.warning("无法打开目录：%s", target, exc_info=True)
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Storage
+# ---------------------------------------------------------------------------
+
+
+class Storage:
+    """``<data_dir>/state.json`` 的线程安全读写门面。"""
+
+    def __init__(self, data_dir: Optional[Any] = None):
+        if data_dir is None:
+            self.data_dir = default_data_dir()
+        else:
+            self.data_dir = Path(os.path.expandvars(os.path.expanduser(str(data_dir)))).resolve()
+        self.state_path = self.data_dir / "state.json"
+        self.exports_dir = self.data_dir / "exports"
+        self._lock = threading.RLock()
+        self._state: Optional[dict] = None
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            self.exports_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise StorageError(f"无法创建数据目录 {self.data_dir}：{exc}") from exc
+        self._ensure_loaded()
+
+    # -- 加载 / 初始化 ------------------------------------------------------
+
+    def _ensure_loaded(self) -> None:
+        with self._lock:
+            if self._state is not None:
+                return
+            if self.state_path.exists():
+                try:
+                    self._state = self._read_state_file()
+                    lexicon_migrated = bool(getattr(self, "_lexicon_seed_migrated", False))
+                    project_migrated = bool(getattr(self, "_project_migrated", False))
+                    if lexicon_migrated or project_migrated:
+                        self._save_state(self._state)
+                    if lexicon_migrated:
+                        logger.info(
+                            "已将旧版词库迁移到 %s（%s 条），保留原有自拟词条与修改。",
+                            DEFAULT_LEXICON_VERSION,
+                            len(self._state["lexicon"]),
+                        )
+                    if project_migrated:
+                        logger.info(
+                            "已将旧版项目迁移到 v4：逐角色倾向开关/目标已补齐，句式多样性上限已夹紧。"
+                        )
+                    return
+                except StorageError:
+                    # 环境 / 种子暂未就绪等非损坏错误：不要备份并重建用户数据
+                    raise
+                except Exception as exc:  # noqa: BLE001 - 损坏时备份后重建
+                    backup = self._backup_corrupt_state()
+                    logger.warning(
+                        "state.json 无法读取（%s），%s；将重新初始化演示数据",
+                        exc,
+                        f"已备份为 {backup.name}" if backup else "备份失败",
+                    )
+            self._state = self._seed_state()
+            self._save_state(self._state)
+
+    def _backup_corrupt_state(self) -> Optional[Path]:
+        try:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup = self.data_dir / f"state.corrupt-{stamp}.json"
+            counter = 2
+            while backup.exists():
+                backup = self.data_dir / f"state.corrupt-{stamp}-{counter}.json"
+                counter += 1
+            shutil.copy2(self.state_path, backup)
+            return backup
+        except OSError:
+            return None
+
+    def _seed_state(self) -> dict:
+        # 延迟导入：engine 模块由另一代理并行实现；同时便于 PyInstaller 静态分析。
+        from backend import samples  # noqa: PLC0415
+
+        project = validate_project(samples.default_project())
+        project["updatedAt"] = now_iso()
+        lexicon = _seed_v3_entries()
+        return {
+            "version": SCHEMA_VERSION,
+            "lexiconSeedVersion": _seed_version(),
+            "project": project,
+            "lexicon": lexicon,
+            "reports": [],
+        }
+
+    @staticmethod
+    def _merge_seed_lexicon(lexicon: list) -> list[dict]:
+        """旧版（v1/v2）词库迁移到 v3：映射旧词条 + 用新 seed 替换同词内置词 + 追加全部新 seed 词。
+
+        规则见 ``_migrate_lexicon_to_v3``；对已是 v3 形态的词条同样幂等（保留 builtin 标记与用户词）。
+        """
+        return _migrate_lexicon_to_v3(lexicon, _seed_v3_entries())
+
+    def _coerce_state(self, raw: Any) -> dict:
+        if not isinstance(raw, dict):
+            raise ValueError("state.json 根节点不是对象")
+        version = raw.get("version", SCHEMA_VERSION)
+        if version != SCHEMA_VERSION:
+            raise ValueError(f"不支持的 state.json 版本：{version!r}")
+        seed_version = _seed_version()
+
+        raw_project = raw.get("project", {})
+        # v3 → v4 项目迁移（读 state 时；补齐逐角色字段 + 组级总闸启用 + 3/3 夹紧），
+        # v4 形态的 state 不会再次迁移（幂等）。
+        self._project_migrated = False
+        migrated_project, project_migrated = _migrate_project_to_v4(raw_project)
+        # 角色已是 v4 形态、但句式多样性仍是旧语义（maxRepeat >= windowSize）时，
+        # validate_project 会夹紧为 windowSize-1；同样把结果落盘（幂等，下次不再改写）。
+        diversity_clamped = _sentence_diversity_needs_v4_clamp(raw_project)
+        self._project_migrated = project_migrated or diversity_clamped
+        project = validate_project(migrated_project)
+        if isinstance(raw_project, dict) and isinstance(raw_project.get("updatedAt"), str):
+            project["updatedAt"] = raw_project["updatedAt"]
+
+        raw_lexicon = raw.get("lexicon", [])
+        if not isinstance(raw_lexicon, list):
+            raw_lexicon = []
+        has_legacy_entries = any(_is_legacy_lexicon_entry(item) for item in raw_lexicon)
+        needs_migration = raw.get("lexiconSeedVersion") != seed_version or has_legacy_entries
+        self._lexicon_seed_migrated = False
+        if needs_migration:
+            # v1（无 marker）/ v2（2.0.0）/ v3（3.0.0）→ 当前 seed 版本（4.0.0）：
+            # 迁移一次并由 _ensure_loaded 原子写回
+            lexicon = self._merge_seed_lexicon(raw_lexicon)
+            self._lexicon_seed_migrated = True
+        else:
+            lexicon = validate_lexicon(raw_lexicon)
+        raw_reports = raw.get("reports", [])
+        if not isinstance(raw_reports, list):
+            raise ValueError("state.json 的 reports 不是数组")
+        reports: list[dict] = []
+        seen_ids: set = set()
+        for item in raw_reports:
+            if not isinstance(item, dict):
+                continue
+            rid = item.get("id")
+            if not isinstance(rid, str) or not rid.strip() or rid in seen_ids:
+                continue
+            seen_ids.add(rid)
+            reports.append(item)
+        return {
+            "version": SCHEMA_VERSION,
+            "lexiconSeedVersion": seed_version,
+            "project": project,
+            "lexicon": lexicon,
+            "reports": reports[:MAX_REPORTS],
+        }
+
+    def _read_state_file(self) -> dict:
+        with open(self.state_path, "r", encoding="utf-8-sig") as fh:
+            raw = json.load(fh)
+        return self._coerce_state(raw)
+
+    def _save_state(self, state: dict) -> None:
+        """原子写：同目录临时文件 → fsync → os.replace。"""
+        payload = json.dumps(state, ensure_ascii=False, indent=2, default=_json_default)
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise StorageError(f"无法写入数据目录 {self.data_dir}：{exc}") from exc
+        tmp_name: Optional[str] = None
+        try:
+            fd, tmp_name = tempfile.mkstemp(prefix="state.json.", suffix=".tmp", dir=str(self.data_dir))
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(payload)
+                fh.write("\n")
+                fh.flush()
+                try:
+                    os.fsync(fh.fileno())
+                except OSError:
+                    pass
+            os.replace(tmp_name, self.state_path)
+            tmp_name = None
+        except OSError as exc:
+            raise StorageError(f"保存数据失败：{exc}") from exc
+        finally:
+            if tmp_name:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+
+    # -- 读取 ----------------------------------------------------------------
+
+    def _snapshot(self) -> dict:
+        with self._lock:
+            self._ensure_loaded()
+            return copy.deepcopy(self._state)  # type: ignore[arg-type]
+
+    def _summaries(self, reports: Iterable[dict]) -> list[dict]:
+        return [summarize_report(item) for item in reports if isinstance(item, dict)]
+
+    def bootstrap(self) -> dict:
+        state = self._snapshot()
+        lexicon = state["lexicon"]
+        reports = state["reports"]
+        return {
+            "project": state["project"],
+            "lexicon": lexicon,
+            "reports": self._summaries(reports),
+            "meta": {
+                "dataDir": str(self.data_dir),
+                "lexiconCount": len(lexicon),
+                "reportCount": len(reports),
+                "version": APP_VERSION,
+            },
+        }
+
+    def get_project(self) -> dict:
+        return self._snapshot()["project"]
+
+    def get_lexicon(self) -> list:
+        return self._snapshot()["lexicon"]
+
+    def list_reports(self) -> list[dict]:
+        return self._summaries(self._snapshot()["reports"])
+
+    def get_report(self, report_id: Any) -> dict:
+        rid = normalize_report_id(report_id)
+        state = self._snapshot()
+        for report in state["reports"]:
+            if isinstance(report, dict) and str(report.get("id")) == rid:
+                return report
+        raise NotFoundError("未找到该审校报告，可能已被删除")
+
+    # -- 写入 ----------------------------------------------------------------
+
+    def _commit(self, new_state: dict) -> None:
+        """先落盘，成功后再替换内存状态（失败时内存保持旧值）。"""
+        self._save_state(new_state)
+        self._state = new_state
+
+    def set_project(self, payload: Any) -> dict:
+        project = validate_project(payload)
+        with self._lock:
+            self._ensure_loaded()
+            new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
+            project["updatedAt"] = now_iso()
+            new_state["project"] = project
+            self._commit(new_state)
+            return copy.deepcopy(project)
+
+    def set_lexicon(self, entries: Any) -> list[dict]:
+        lexicon = validate_lexicon(entries)
+        with self._lock:
+            self._ensure_loaded()
+            new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
+            new_state["lexicon"] = lexicon
+            self._commit(new_state)
+            return copy.deepcopy(lexicon)
+
+    def reset_lexicon(self) -> list[dict]:
+        lexicon = _seed_v3_entries()
+        with self._lock:
+            self._ensure_loaded()
+            new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
+            new_state["lexicon"] = lexicon
+            new_state["lexiconSeedVersion"] = _seed_version()
+            self._commit(new_state)
+            return copy.deepcopy(lexicon)
+
+    def reset_demo(self) -> dict:
+        from backend import samples  # noqa: PLC0415
+
+        project = validate_project(samples.default_project())
+        with self._lock:
+            self._ensure_loaded()
+            new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
+            project["updatedAt"] = now_iso()
+            new_state["project"] = project
+            self._commit(new_state)
+            return copy.deepcopy(project)
+
+    def check(self, payload: Any) -> tuple[dict, dict, list[dict]]:
+        """保存项目 → 用已存词库调用引擎分析 → 生成报告入历史（事务式一次落盘）。
+
+        返回 ``(report, project, reports_summaries)``。
+        """
+        project = validate_project(payload)
+        if not project["article"].strip():
+            raise ValidationError("文章内容为空")
+
+        from backend import engine  # noqa: PLC0415
+
+        with self._lock:
+            self._ensure_loaded()
+            new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
+            lexicon_snapshot = copy.deepcopy(new_state["lexicon"])
+            try:
+                report = engine.analyze(copy.deepcopy(project), lexicon_snapshot)
+            except ValueError as exc:
+                raise ValidationError(str(exc) or "文章内容为空") from exc
+
+            now = now_iso()
+            project["updatedAt"] = now
+            used_ids = {
+                str(item.get("id"))
+                for item in new_state["reports"]
+                if isinstance(item, dict) and item.get("id")
+            }
+            report = _finalize_report(report, project, used_ids)
+            new_state["project"] = project
+            new_state["reports"] = ([report] + list(new_state["reports"]))[:MAX_REPORTS]
+            self._commit(new_state)
+            return (
+                copy.deepcopy(report),
+                copy.deepcopy(project),
+                self._summaries(new_state["reports"]),
+            )
+
+    def delete_report(self, report_id: Any) -> list[dict]:
+        rid = normalize_report_id(report_id)
+        with self._lock:
+            self._ensure_loaded()
+            new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
+            reports = [item for item in new_state["reports"] if str(item.get("id")) != rid]
+            if len(reports) == len(new_state["reports"]):
+                raise NotFoundError("未找到该审校报告，可能已被删除")
+            new_state["reports"] = reports
+            self._commit(new_state)
+            return self._summaries(reports)
+
+    def delete_reports(self, payload: Any) -> dict:
+        """批量删除审校报告（POST /api/reports/bulk-delete）。
+
+        body ``{"ids": [...]}``：1–100 个非空字符串，去重；未知 id 忽略；空数组 / 类型错 → 422。
+        所有命中项一次原子落盘；返回 ``{"deleted", "deletedIds", "reports"}``（剩余 summary 列表）。
+        """
+        if not isinstance(payload, dict):
+            raise ProjectFieldError('请求体必须为 JSON 对象，形如 {"ids": [...]}')
+        if "ids" not in payload:
+            raise ProjectFieldError("缺少 ids 字段（应为 1–100 个报告 id 的非空数组）")
+        raw_ids = payload.get("ids")
+        if not isinstance(raw_ids, list):
+            raise ProjectFieldError("ids 必须为数组")
+        if not raw_ids:
+            raise ProjectFieldError("ids 不能为空，至少提供 1 个报告 id")
+        if len(raw_ids) > MAX_BULK_DELETE:
+            raise ProjectFieldError(f"一次最多删除 {MAX_BULK_DELETE} 条报告")
+
+        ids: list[str] = []
+        seen: set = set()
+        for index, item in enumerate(raw_ids):
+            if not isinstance(item, str) or not item.strip():
+                raise ProjectFieldError(f"ids 第 {index + 1} 项必须为非空字符串")
+            rid = item.strip()
+            if rid not in seen:
+                seen.add(rid)
+                ids.append(rid)
+
+        with self._lock:
+            self._ensure_loaded()
+            new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
+            wanted = set(ids)
+            kept: list[dict] = []
+            deleted_ids: list[str] = []
+            for item in new_state["reports"]:
+                rid = str(item.get("id")) if isinstance(item, dict) else ""
+                if rid in wanted:
+                    deleted_ids.append(rid)
+                else:
+                    kept.append(item)
+            if deleted_ids:
+                new_state["reports"] = kept
+                self._commit(new_state)
+            return {
+                "deleted": len(deleted_ids),
+                "deletedIds": deleted_ids,
+                "reports": self._summaries(kept),
+            }
+
+    # -- 导出 ----------------------------------------------------------------
+
+    def export_report(self, report_id: Any, fmt: Any = "md") -> dict:
+        rid = normalize_report_id(report_id)
+        if fmt is None or fmt == "":
+            fmt = "md"
+        if not isinstance(fmt, str):
+            raise ValidationError("导出格式仅支持 md 或 json")
+        fmt = fmt.strip().lower()
+        if fmt == "markdown":
+            fmt = "md"
+        if fmt not in ("md", "json"):
+            raise ValidationError("导出格式仅支持 md 或 json")
+
+        with self._lock:
+            self._ensure_loaded()
+            report = None
+            for item in self._state["reports"]:  # type: ignore[index]
+                if isinstance(item, dict) and str(item.get("id")) == rid:
+                    report = item
+                    break
+            if report is None:
+                raise NotFoundError("未找到该审校报告，可能已被删除")
+            report = copy.deepcopy(report)
+
+            if fmt == "md":
+                markdown = report.get("markdown")
+                if not isinstance(markdown, str) or not markdown.strip():
+                    from backend import engine  # noqa: PLC0415
+
+                    markdown = engine.build_markdown(report)
+                content = markdown if markdown.endswith("\n") else markdown + "\n"
+            else:
+                content = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+
+            try:
+                self.exports_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise StorageError(f"无法创建导出目录：{exc}") from exc
+
+            title = report.get("projectTitle")
+            if not isinstance(title, str) or not title.strip():
+                title = report.get("title") if isinstance(report.get("title"), str) else ""
+            safe_title = safe_filename_part(title or DEFAULT_TITLE)
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            base = f"章法审校报告_{safe_title}_{stamp}"
+            suffix = f".{fmt}"
+
+            path = self.exports_dir / (base + suffix)
+            counter = 2
+            while path.exists():
+                path = self.exports_dir / f"{base}_{counter}{suffix}"
+                counter += 1
+
+            try:
+                with open(path, "x", encoding="utf-8", newline="\n") as fh:
+                    fh.write(content)
+            except OSError as exc:
+                raise StorageError(f"写入导出文件失败：{exc}") from exc
+            return {"path": str(path), "filename": path.name}
+
+
+def normalize_report_id(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationError("缺少报告 ID（reportId）")
+    rid = value.strip()
+    if len(rid) > 200:
+        raise ValidationError("报告 ID 不合法")
+    if "/" in rid or "\\" in rid or "\x00" in rid:
+        raise NotFoundError("未找到该审校报告，可能已被删除")
+    return rid
+
+
+def _json_default(value: Any) -> Any:
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat(timespec="seconds")
+    raise TypeError(f"无法序列化的类型：{type(value).__name__}")

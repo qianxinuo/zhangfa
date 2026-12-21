@@ -1,0 +1,149 @@
+# ────────────────────────────────────────────────────────────────
+# 章法 · .gitignore
+# Python 后端 + Vite/TypeScript 前端 + Windows 桌面打包
+# 目标：仓库只追踪源码、文档与可复现所需资源；
+#       不提交本机环境、缓存、构建产物、用户数据与密钥。
+# ────────────────────────────────────────────────────────────────
+
+# ── Python ─────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+.eggs/
+*.egg-link
+MANIFEST
+MANIFEST.in
+build/
+dist/
+develop-eggs/
+downloads/
+sdist/
+wheels/
+pip-wheel-metadata/
+*.spec
+*.manifest
+*.pid
+*.log
+
+# ── 虚拟环境 / 本地解释器 ──────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+.python-version
+.conda/
+.mamba/
+pyvenv.cfg
+
+# ── 本地配置与密钥（绝不提交） ─────────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*credentials*.json
+*secrets*.json
+*secrets*.yml
+*secrets*.yaml
+.credentials/
+.secrets/
+
+# ── 前端 / Node ────────────────────────────────────────────────
+node_modules/
+web/node_modules/
+web/dist/
+web/.vite/
+.vite/
+web/.cache/
+web/coverage/
+web/*.tsbuildinfo
+*.tsbuildinfo
+.eslintcache
+.stylelintcache
+pnpm-debug.log*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm/
+.pnpm-store/
+.pnpm-debug.log
+
+# ── 桌面打包 / 发布生成物 ──────────────────────────────────────
+# PyInstaller、SFX、构建中间目录与发布压缩包都不入库；
+# 发布件应附在 GitHub Releases，而不是提交到 Git 历史。
+/release/
+/build/
+/章法-*/
+/章法-*.zip
+*.exe
+*.dll
+*.pdb
+*.msi
+
+# ── 运行期数据 / 本机用户数据 ─────────────────────────────────
+# 运行时数据默认写到 %LOCALAPPDATA%\Zhangfa，但也可能在仓库内
+# 出现（例如用 --data-dir .\ZhangfaData 或解压后直接运行）。
+ZhangfaData/
+ZhangfaRuntime/
+edge-profile/
+exports/
+data/
+runtime.json
+state.json
+state.corrupt-*.json
+*.sqlite
+*.sqlite3
+*.db
+
+# ── 测试 / 检查 / 覆盖率缓存 ──────────────────────────────────
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.pyre/
+.tox/
+.nox/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.cache/
+nosetests.xml
+*.cover
+*.mo
+
+# ── 编辑器 / 系统垃圾 ─────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+*.tmp
+*.temp
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# ── 本仓库内部的临时 QA / 构建目录 ────────────────────────────
+/_qa/
+.tmp_*/
+.tmp-*/
+.tmp_smoke-*/
+*.out.log
