@@ -10,6 +10,8 @@
 - 导出 Markdown / JSON 到 ``<data_dir>/exports``；
 - 所有 Web 输入的形状 / 枚举校验（错误信息为中文；v1 字段错误 → 400，v2/v3 新增字段错误 → 422）；
 - v1/v2 旧 state 的词库在载入时一次性迁移到 v3（7 库 / 5 级极性），旧报告原样保留。
+- 损坏 state：语法损坏整体备份后重建；字段级语义损坏先备份 ``state.corrupt-*``，再逐项修复/回退，
+  保留未受影响的数据（项目 / 词库 / 报告互不牵连）。
 """
 
 from __future__ import annotations
@@ -778,6 +780,114 @@ def validate_project(payload: Any) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# DATA-06：语义损坏 state 的项目字段级抢救
+# ---------------------------------------------------------------------------
+
+_PROJECT_SALVAGE_ORDER = (
+    "title",
+    "chapterLabel",
+    "article",
+    "shares",
+    "toggles",
+    "rules",
+    "repetition",
+    "sentenceDiversity",
+    "sentimentRequirement",
+    "polarityRequirement",
+    "characters",
+)
+
+
+def _salvage_project(raw_project: Any) -> tuple[dict, list[str]]:
+    """把语义损坏的 project 按字段/子字段抢救为合法 Project（DATA-06）。
+
+    基线是中性安全默认（标题「未命名」、空正文、空角色、默认设置），按
+    ``_PROJECT_SALVAGE_ORDER`` 逐字段尝试用 ``validate_project`` 验证：
+
+    - 合法的整段保留原值；
+    - 非法 dict 再按子键逐项抢救（``shares.dialogue`` 坏了不影响 ``narration``）；
+    - 非法 list（``characters``）逐项保留合法项；
+    - 其余回退为安全默认值。
+
+    返回 ``(project, notes)``；``notes`` 是中文修复摘要（只含字段名与校验提示，不含用户
+    正文）。不修改入参，也不会抛异常——最坏情况返回安全默认项目。
+    """
+    notes: list[str] = []
+    defaults = validate_project({"title": DEFAULT_TITLE})
+    raw = raw_project if isinstance(raw_project, dict) else {}
+    if not isinstance(raw_project, dict):
+        notes.append("项目数据不是对象")
+    accepted: dict = {}
+
+    def _error_of(overlay: dict) -> Optional[str]:
+        try:
+            validate_project(overlay)
+        except Exception as exc:  # noqa: BLE001 - 校验提示用于修复摘要
+            return str(exc) or type(exc).__name__
+        return None
+
+    for key in _PROJECT_SALVAGE_ORDER:
+        if key not in raw:
+            continue
+        value = raw[key]
+        trial = dict(accepted)
+        trial[key] = value
+        error = _error_of(trial)
+        if error is None:
+            accepted[key] = value
+            continue
+        if isinstance(value, dict) and isinstance(defaults.get(key), dict) and value:
+            # dict 字段：逐子键抢救（如 shares.dialogue 坏了不影响 narration）
+            sub: dict = {}
+            for sub_key, sub_value in value.items():
+                if sub_key not in defaults[key]:
+                    continue
+                trial2 = dict(accepted)
+                trial2[key] = {**sub, sub_key: sub_value}
+                error2 = _error_of(trial2)
+                if error2 is None:
+                    sub[sub_key] = sub_value
+                else:
+                    notes.append(f"项目字段「{key}.{sub_key}」无效（{error2}），已回退默认值")
+            if sub:
+                accepted[key] = sub
+            notes.append(f"项目字段「{key}」部分无效，已保留其余有效子项")
+            continue
+        if isinstance(value, list) and isinstance(defaults.get(key), list) and value:
+            # list 字段（characters）：逐项保留合法项
+            kept: list = []
+            for item_index, item_value in enumerate(value):
+                trial2 = dict(accepted)
+                trial2[key] = [*kept, item_value]
+                error2 = _error_of(trial2)
+                if error2 is None:
+                    kept.append(item_value)
+                else:
+                    notes.append(f"项目字段「{key}」第 {item_index + 1} 项无效（{error2}），已隔离")
+            if kept:
+                accepted[key] = kept
+            notes.append(f"项目字段「{key}」部分无效，已保留其余有效项")
+            continue
+        notes.append(f"项目字段「{key}」无效（{error}），已回退默认值")
+
+    merged = copy.deepcopy(defaults)
+    merged.update(accepted)
+    try:
+        project = validate_project(merged)
+    except Exception as exc:  # noqa: BLE001 - 最后兜底：中性安全默认项目
+        notes.append(f"项目数据无法逐字段恢复（{exc}），已回退为安全默认项目")
+        project = validate_project({"title": DEFAULT_TITLE})
+    raw_updated = raw.get("updatedAt")
+    if isinstance(raw_updated, str) and raw_updated.strip():
+        project["updatedAt"] = raw_updated
+    else:
+        if "updatedAt" in raw:
+            notes.append("项目字段「updatedAt」无效，已回退当前时间")
+        project["updatedAt"] = now_iso()
+    return project, notes
+
+
+# ---------------------------------------------------------------------------
 # Lexicon 校验 / 规范化
 # ---------------------------------------------------------------------------
 
@@ -947,6 +1057,59 @@ def validate_lexicon(entries: Any) -> list[dict]:
         result.append(entry)
 
     return result
+
+
+def _normalize_lexicon_ids(entries: Any) -> tuple[Any, int]:
+    """旧 state 中重复的词条 id → 确定性唯一 id（DATA-07）。
+
+    策略（确定性、只依赖输入顺序；重复载入幂等）：
+
+    - 同一 id 首次出现的词条保留原 id；
+    - 后续重复项按出现顺序改为 ``{原 id}-{n}``（n 从 2 起递增；过长时截断原 id 前缀以
+      满足 120 字符上限），并跳过原文件中已存在或已分配过的 id；
+    - 不丢弃任何词条，也不改写词本身；返回 ``(新列表, 被改写的条数)``。
+
+    非 dict / 非法 id 的条目原样返回，交由 ``validate_lexicon`` 逐条隔离。仅用于 state
+    载入/迁移的容错，不用于 PUT /api/lexicon 的校验。
+    """
+    if not isinstance(entries, list):
+        return entries, 0
+    reserved: set[str] = set()
+    for item in entries:
+        if isinstance(item, dict):
+            raw_id = item.get("id")
+            if isinstance(raw_id, str) and raw_id.strip():
+                reserved.add(raw_id.strip())
+    used: set[str] = set()
+    result: list = []
+    changed = 0
+    for item in entries:
+        if not isinstance(item, dict):
+            result.append(item)
+            continue
+        raw_id = item.get("id")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            result.append(item)
+            continue
+        entry_id = raw_id.strip()
+        if entry_id not in used:
+            used.add(entry_id)
+            result.append(item)
+            continue
+        counter = 2
+        while True:
+            suffix = f"-{counter}"
+            candidate = entry_id[: 120 - len(suffix)] + suffix
+            if candidate not in used and candidate not in reserved:
+                break
+            counter += 1
+        used.add(candidate)
+        changed += 1
+        cloned = dict(item)
+        cloned["id"] = candidate
+        result.append(cloned)
+    return result, changed
+
 
 # ---------------------------------------------------------------------------
 # 旧词库迁移（v1/v2 → v3，见 V3_CONTRACT.md §2.4）
@@ -1714,12 +1877,97 @@ class Storage:
         with self._lock:
             if self._state is not None:
                 return
+            self._state_repaired = False
+            self._state_repair_notes = []
+            rebuild_backup: Optional[Path] = None
+
+            # DATA-06：先把运行环境（内置词库种子）预热。种子/依赖缺失属于环境错误，
+            # 绝不能误判为 state 损坏而去备份/重置用户数据。
+            try:
+                _seed_version()
+            except Exception as exc:  # noqa: BLE001 - 环境错误：明确报错、不动 state
+                raise StorageError(
+                    "运行环境异常：无法加载内置词库种子，未读取或修改 state.json。"
+                    "请检查安装完整性（backend/lexicon_seed.py 是否缺失/损坏）后重试。"
+                ) from exc
+
+            def _repair_summary() -> str:
+                notes = list(getattr(self, "_state_repair_notes", []) or [])
+                return "；".join(notes) if notes else "字段规范化"
+
+            def _unbacked_message(reason: str) -> str:
+                return (
+                    f"state.json 已损坏（{reason}），但自动备份失败，未修改原文件。"
+                    f"原文件：{self.state_path}。恢复步骤：请先手动复制该文件到安全位置并保存现场，"
+                    "再修复其中的格式/无效字段，或移走 state.json 后重启（服务会重新初始化演示数据）。"
+                )
+
             if self.state_path.exists():
                 try:
                     self._state = self._read_state_file()
+                except StateCorruptError as exc:
+                    # 结构不可恢复（根节点/版本不对）：必须先成功备份原文件，再重建演示数据
+                    backup = self._backup_corrupt_state()
+                    if backup is None:
+                        raise StorageError(_unbacked_message(str(exc))) from exc
+                    rebuild_backup = backup
+                    logger.warning(
+                        "state.json 结构无法恢复（%s），原文件已备份为 %s；将重新初始化演示数据",
+                        exc,
+                        backup.name,
+                    )
+                except StorageError:
+                    # 环境 / 种子暂未就绪等非损坏错误：不要备份并重建用户数据
+                    raise
+                except FileNotFoundError:
+                    # 极小概率：exists() 之后文件被外部删除 → 按首次运行初始化
+                    self._state = None
+                except OSError as exc:
+                    # 读取权限等环境问题：不误备份用户数据；给出原文件路径与恢复步骤
+                    logger.error("读取 state.json 失败：%s", exc)
+                    raise StorageError(
+                        f"读取 state.json 失败（原文件未改动）：{self.state_path}。"
+                        "恢复步骤：请检查文件读取权限后重试；如文件已损坏，可先手动复制保存现场，"
+                        "再移走 state.json 并重启（服务会重新初始化演示数据）。"
+                    ) from exc
+                except Exception as exc:  # noqa: BLE001 - JSON 语法损坏等 → 备份后重建
+                    backup = self._backup_corrupt_state()
+                    if backup is None:
+                        raise StorageError(_unbacked_message(f"无法解析：{exc}")) from exc
+                    rebuild_backup = backup
+                    logger.warning(
+                        "state.json 无法解析（%s），原文件已备份为 %s；将重新初始化演示数据",
+                        exc,
+                        backup.name,
+                    )
+                else:
                     lexicon_migrated = bool(getattr(self, "_lexicon_seed_migrated", False))
                     project_migrated = bool(getattr(self, "_project_migrated", False))
-                    if lexicon_migrated or project_migrated:
+                    repaired = bool(getattr(self, "_state_repaired", False))
+                    if repaired:
+                        # 字段级语义损坏：必须先成功备份原文件，再写回修复结果（保留未受影响的数据）
+                        backup = self._backup_corrupt_state()
+                        if backup is None:
+                            raise StorageError(_unbacked_message(_repair_summary()))
+                        summary = _repair_summary()
+                        logger.warning(
+                            "state.json 存在损坏字段，已就地修复/隔离并保留未受影响的数据"
+                            "（修复摘要：%s）；原文件已备份为 %s；修复结果写回 %s",
+                            summary,
+                            backup,
+                            self.state_path,
+                        )
+                        try:
+                            self._save_state(self._state)
+                        except StorageError as save_exc:
+                            raise StorageError(
+                                f"state.json 已自动修复，但修复结果写回失败（{save_exc}）；"
+                                "当前 state.json 仍是原文件（未改动）。"
+                                f"原文件备份：{backup}。恢复步骤：复制 {backup} 到安全位置后，"
+                                "修复其中的无效字段并替换 state.json，或移走 state.json 后重启"
+                                "（服务会重新初始化演示数据）。"
+                            ) from save_exc
+                    elif lexicon_migrated or project_migrated:
                         self._save_state(self._state)
                     if lexicon_migrated:
                         logger.info(
@@ -1732,18 +1980,26 @@ class Storage:
                             "已将旧版项目迁移到 v4：逐角色倾向开关/目标已补齐，句式多样性上限已夹紧。"
                         )
                     return
-                except StorageError:
-                    # 环境 / 种子暂未就绪等非损坏错误：不要备份并重建用户数据
-                    raise
-                except Exception as exc:  # noqa: BLE001 - 损坏时备份后重建
-                    backup = self._backup_corrupt_state()
-                    logger.warning(
-                        "state.json 无法读取（%s），%s；将重新初始化演示数据",
-                        exc,
-                        f"已备份为 {backup.name}" if backup else "备份失败",
-                    )
-            self._state = self._seed_state()
-            self._save_state(self._state)
+            try:
+                self._state = self._seed_state()
+            except Exception as exc:  # noqa: BLE001 - 种子/样例异常：给出备份路径与恢复步骤
+                if rebuild_backup is not None:
+                    raise StorageError(
+                        f"重建 state.json 失败（{exc}）；损坏的原文件已备份为 {rebuild_backup}。"
+                        "恢复步骤：先排查运行环境（内置词库种子/样例数据）后重启；也可手动修复 "
+                        f"{rebuild_backup} 后替换 state.json，或移走 state.json 再重启（服务会重新初始化演示数据）。"
+                    ) from exc
+                raise
+            try:
+                self._save_state(self._state)
+            except StorageError as exc:
+                if rebuild_backup is not None:
+                    raise StorageError(
+                        f"重建 state.json 失败（{exc}）；损坏的原文件已备份为 {rebuild_backup}。"
+                        f"恢复步骤：检查数据目录写入权限后重启；如仍失败，可修复 {rebuild_backup} "
+                        "中的问题后替换 state.json，或移走 state.json 再重启（服务会重新初始化演示数据）。"
+                    ) from exc
+                raise
 
     def _backup_corrupt_state(self) -> Optional[Path]:
         try:
@@ -1755,22 +2011,27 @@ class Storage:
                 counter += 1
             shutil.copy2(self.state_path, backup)
             return backup
-        except OSError:
+        except OSError as exc:
+            logger.error("备份损坏的 state.json 失败（原文件未改动）：%s", exc)
             return None
 
-    def _seed_state(self) -> dict:
+    def _seed_project(self) -> dict:
         # 延迟导入：engine 模块由另一代理并行实现；同时便于 PyInstaller 静态分析。
         from backend import samples  # noqa: PLC0415
 
         project = validate_project(samples.default_project())
         project["updatedAt"] = now_iso()
+        return project
+
+    def _seed_state(self) -> dict:
         lexicon = _seed_v3_entries()
         return {
             "version": SCHEMA_VERSION,
             "lexiconSeedVersion": _seed_version(),
-            "project": project,
+            "project": self._seed_project(),
             "lexicon": lexicon,
             "reports": [],
+            "revision": 0,
         }
 
     @staticmethod
@@ -1783,57 +2044,186 @@ class Storage:
 
     def _coerce_state(self, raw: Any) -> dict:
         if not isinstance(raw, dict):
-            raise ValueError("state.json 根节点不是对象")
+            raise StateCorruptError("state.json 根节点不是对象")
         version = raw.get("version", SCHEMA_VERSION)
         if version != SCHEMA_VERSION:
-            raise ValueError(f"不支持的 state.json 版本：{version!r}")
+            raise StateCorruptError(f"不支持的 state.json 版本：{version!r}")
         seed_version = _seed_version()
+        repaired = False
+        notes: list[str] = []
+        self._state_repair_notes = notes
+        self._state_repaired = False
 
-        raw_project = raw.get("project", {})
-        # v3 → v4 项目迁移（读 state 时；补齐逐角色字段 + 组级总闸启用 + 3/3 夹紧），
-        # v4 形态的 state 不会再次迁移（幂等）。
+        # ---- 项目：按字段抢救（DATA-06）；只有完全不是对象时才回退默认项目 ----
+        raw_project = raw.get("project")
         self._project_migrated = False
-        migrated_project, project_migrated = _migrate_project_to_v4(raw_project)
-        # 角色已是 v4 形态、但句式多样性仍是旧语义（maxRepeat >= windowSize）时，
-        # validate_project 会夹紧为 windowSize-1；同样把结果落盘（幂等，下次不再改写）。
-        diversity_clamped = _sentence_diversity_needs_v4_clamp(raw_project)
-        self._project_migrated = project_migrated or diversity_clamped
-        project = validate_project(migrated_project)
-        if isinstance(raw_project, dict) and isinstance(raw_project.get("updatedAt"), str):
-            project["updatedAt"] = raw_project["updatedAt"]
+        project: dict
+        if not isinstance(raw_project, dict):
+            repaired = True
+            notes.append("项目数据缺失或不是对象，已回退为默认项目")
+            project = self._seed_project()
+        else:
+            salvage_notes: list[str] = []
+            try:
+                # v3 → v4 项目迁移（读 state 时；补齐逐角色字段 + 组级总闸启用 + 3/3 夹紧），
+                # v4 形态的 state 不会再次迁移（幂等）。
+                migrated_project, project_migrated = _migrate_project_to_v4(raw_project)
+                # 角色已是 v4 形态、但句式多样性仍是旧语义（maxRepeat >= windowSize）时，
+                # validate_project 会夹紧为 windowSize-1；同样把结果落盘（幂等，下次不再改写）。
+                diversity_clamped = _sentence_diversity_needs_v4_clamp(raw_project)
+                self._project_migrated = project_migrated or diversity_clamped
+                project, salvage_notes = _salvage_project(migrated_project)
+            except Exception as exc:  # noqa: BLE001 - 迁移失败：按原始字段继续抢救
+                salvage_notes = [f"项目迁移失败（{exc}），已按字段抢救"]
+                try:
+                    project, rescued = _salvage_project(raw_project)
+                    salvage_notes.extend(rescued)
+                except Exception:  # noqa: BLE001 - 理论不可达：回退默认项目
+                    project = self._seed_project()
+            if salvage_notes:
+                repaired = True
+                notes.extend(salvage_notes)
 
-        raw_lexicon = raw.get("lexicon", [])
-        if not isinstance(raw_lexicon, list):
-            raw_lexicon = []
-        has_legacy_entries = any(_is_legacy_lexicon_entry(item) for item in raw_lexicon)
-        needs_migration = raw.get("lexiconSeedVersion") != seed_version or has_legacy_entries
+        # ---- 词库：旧版迁移失败回退内置词库；当前版损坏则逐条隔离并保留有效词条 ----
+        raw_lexicon = raw.get("lexicon")
         self._lexicon_seed_migrated = False
-        if needs_migration:
-            # v1（无 marker）/ v2（2.0.0）/ v3（3.0.0）→ 当前 seed 版本（4.0.0）：
-            # 迁移一次并由 _ensure_loaded 原子写回
-            lexicon = self._merge_seed_lexicon(raw_lexicon)
+        lexicon: list[dict] = []
+
+        def _isolate_lexicon(candidates: list) -> list[dict]:
+            """逐条隔离坏词条；同 (category, word) 重复时保留先出现者。"""
+            valid: list[dict] = []
+            seen: set = set()
+            for item in candidates:
+                if len(valid) >= MAX_LEXICON_ENTRIES:
+                    break
+                try:
+                    one = validate_lexicon([item])[0]
+                except Exception:  # noqa: BLE001 - 单条坏词条 → 隔离
+                    continue
+                pair = (one["category"], one["word"])
+                if pair in seen:
+                    continue  # 重复词条：保留先出现者
+                seen.add(pair)
+                valid.append(one)
+            return valid
+
+        if not isinstance(raw_lexicon, list):
+            repaired = True
+            notes.append("词库不是数组，已回退为内置词库")
+            logger.warning("state.json 的词库不是数组，已回退为内置词库")
+            lexicon = _seed_v3_entries()
             self._lexicon_seed_migrated = True
         else:
-            lexicon = validate_lexicon(raw_lexicon)
-        raw_reports = raw.get("reports", [])
+            has_legacy_entries = any(
+                isinstance(item, dict) and _is_legacy_lexicon_entry(item) for item in raw_lexicon
+            )
+            marker_version = raw.get("lexiconSeedVersion")
+            needs_migration = marker_version != seed_version or has_legacy_entries
+            if needs_migration:
+                # v1（无 marker）/ v2（2.0.0）/ v3（3.0.0）/ v4（4.0.0）→ 当前 seed 版本（4.1.0）：
+                # 迁移一次并由 _ensure_loaded 原子写回。
+                # ENG-03：仅当 marker 是旧版本时清退旧内置场景代词/泛方位词；已是当前版本的
+                # state（含用户自建同名词条）幂等加载，绝不重复清理。
+                try:
+                    merged_lexicon = self._merge_seed_lexicon(raw_lexicon)
+                    if marker_version != seed_version:
+                        merged_lexicon, retired_count = _cleanup_retired_scene_words(merged_lexicon)
+                        if retired_count:
+                            logger.info(
+                                "词库迁移 %s → %s：已清退 %d 条旧版内置场景代词/介词/泛方位词",
+                                marker_version,
+                                seed_version,
+                                retired_count,
+                            )
+                    merged_lexicon, renamed = _normalize_lexicon_ids(merged_lexicon)
+                    if renamed:
+                        repaired = True
+                        notes.append(
+                            f"旧词库有 {renamed} 条重复的词条 id，已按出现顺序重新分配唯一 id（保留全部词条）"
+                        )
+                    lexicon = validate_lexicon(merged_lexicon)
+                    self._lexicon_seed_migrated = True
+                except Exception as exc:  # noqa: BLE001 - 旧词库损坏：回退内置词库（原文件已备份）
+                    logger.warning("state.json 的旧版词库迁移失败（%s），已回退为内置词库", exc)
+                    notes.append(f"旧版词库迁移失败（{exc}），已回退为内置词库")
+                    lexicon = _seed_v3_entries()
+                    self._lexicon_seed_migrated = True
+                    repaired = True
+            else:
+                normalized_lexicon, renamed = _normalize_lexicon_ids(raw_lexicon)
+                if renamed:
+                    repaired = True
+                    notes.append(
+                        f"词库有 {renamed} 条重复的词条 id，已按出现顺序重新分配唯一 id（保留全部词条）"
+                    )
+                try:
+                    lexicon = validate_lexicon(normalized_lexicon)
+                except Exception as exc:  # noqa: BLE001 - 逐条隔离坏词条，保留有效词条
+                    logger.warning("state.json 的词库存在无效词条（%s），将逐条隔离并保留有效词条", exc)
+                    repaired = True
+                    lexicon = _isolate_lexicon(normalized_lexicon)
+                    notes.append(
+                        f"词库存在无效词条（{exc}），已逐条隔离并保留 {len(lexicon)} 条有效词条"
+                    )
+
+        # ---- 报告：非数组/坏条目隔离；每条做数值与 JSON 安全化 ----
+        raw_reports = raw.get("reports")
         if not isinstance(raw_reports, list):
-            raise ValueError("state.json 的 reports 不是数组")
+            repaired = True
+            notes.append("报告列表不是数组，已忽略")
+            raw_reports = []
         reports: list[dict] = []
         seen_ids: set = set()
+        dropped_reports = 0
+        repaired_reports = 0
         for item in raw_reports:
             if not isinstance(item, dict):
+                repaired = True
+                dropped_reports += 1
                 continue
             rid = item.get("id")
             if not isinstance(rid, str) or not rid.strip() or rid in seen_ids:
+                repaired = True
+                dropped_reports += 1
                 continue
             seen_ids.add(rid)
-            reports.append(item)
+            try:
+                clean, item_repaired = _sanitize_loaded_report(item)
+            except Exception:  # noqa: BLE001 - 单条坏报告 → 隔离
+                repaired = True
+                dropped_reports += 1
+                continue
+            if item_repaired:
+                repaired = True
+                repaired_reports += 1
+            reports.append(clean)
+        if dropped_reports:
+            notes.append(f"报告列表中有 {dropped_reports} 条无效/重复条目已隔离（保留 {len(reports)} 条）")
+        if repaired_reports:
+            notes.append(f"有 {repaired_reports} 条报告的无效数值/字段已规范化")
+
+        # ---- revision：旧 state 缺失默认 0（不视为损坏、不备份）；类型非法 → 0 ----
+        raw_revision = raw.get("revision", 0)
+        revision = 0
+        if isinstance(raw_revision, bool) or not isinstance(raw_revision, int) or raw_revision < 0:
+            repaired = True
+            notes.append("revision 字段非法，已重置为 0")
+        else:
+            revision = raw_revision
+
+        self._state_repaired = repaired
+        if repaired:
+            logger.warning(
+                "state.json 存在损坏字段，已修复/隔离（修复摘要：%s；原文件将备份为 state.corrupt-*）",
+                "；".join(notes) or "字段规范化",
+            )
         return {
             "version": SCHEMA_VERSION,
             "lexiconSeedVersion": seed_version,
             "project": project,
             "lexicon": lexicon,
             "reports": reports[:MAX_REPORTS],
+            "revision": revision,
         }
 
     def _read_state_file(self) -> dict:
@@ -2144,3 +2534,10 @@ def _json_default(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.isoformat(timespec="seconds")
     raise TypeError(f"无法序列化的类型：{type(value).__name__}")
+
+
+def _engine_version() -> str:
+    """当前评分引擎版本（bootstrap ``meta.engineVersion``，供前端识别旧规则报告）。"""
+    from backend import engine  # noqa: PLC0415 - 延迟导入，避免与 engine 的循环依赖
+
+    return str(getattr(engine, "ENGINE_VERSION", ""))
