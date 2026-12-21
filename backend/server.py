@@ -577,6 +577,42 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 self.close_connection = True
 
+    # -- DATA-02：If-Match / revision ----------------------------------------
+
+    @staticmethod
+    def _parse_if_match(raw: str, current: int) -> int:
+        """解析 If-Match：接受 ``3``、``"3"``（也兼容 ``W/"3"``）；其余 → 400。"""
+        candidate = (raw or "").strip()
+        if candidate[:2].lower() == "w/":
+            candidate = candidate[2:].strip()
+        if len(candidate) >= 2 and candidate.startswith('"') and candidate.endswith('"'):
+            candidate = candidate[1:-1]
+        if not _IF_MATCH_INT_RE.match(candidate):
+            raise RevisionInvalidError('If-Match 头格式非法：应为当前 revision 整数（如 3 或 "3"）', revision=current)
+        try:
+            return int(candidate)
+        except ValueError as exc:
+            raise RevisionInvalidError('If-Match 头格式非法：应为当前 revision 整数（如 3 或 "3"）', revision=current) from exc
+
+    def _require_if_match(self, store: Storage) -> int:
+        """校验 If-Match：缺失→428、格式非法→400、不匹配→409（均带当前 revision）。
+
+        在解析请求体 / 执行任何路由副作用之前调用；不匹配绝不写盘。
+        """
+        values = self.headers.get_all("If-Match") or []
+        if not values:
+            raise RevisionRequiredError("缺少 If-Match 请求头：请先读取当前 revision 后重试", revision=store.revision())
+        if len(values) > 1:
+            raise RevisionInvalidError("If-Match 头只能提供一个 revision", revision=store.revision())
+        current = store.revision()
+        expected = self._parse_if_match(values[0] or "", current)
+        store.assert_revision(expected)
+        return expected
+
+    @staticmethod
+    def _revision_headers(revision: int) -> dict[str, str]:
+        return {"ETag": f'"{revision}"'}
+
     # -- 请求体 --------------------------------------------------------------
 
     def _read_json_body(self, *, required: bool = True) -> dict:
@@ -632,46 +668,73 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
 
         if norm == "/api/bootstrap":
             _require_method(method, ("GET",))
-            self._send_json(200, store.bootstrap())
+            payload = store.bootstrap()
+            revision = int(payload.get("revision", 0))
+            self._send_json(200, payload, extra_headers=self._revision_headers(revision))
             return
 
         if norm == "/api/project":
             _require_method(method, ("PUT",))
+            expected = self._require_if_match(store)
             body = self._read_json_body()
-            project = store.set_project(body)
-            self._send_json(200, {"project": project})
+            project, revision = store.set_project(body, expected_revision=expected)
+            self._send_json(
+                200,
+                {"project": project, "revision": revision},
+                extra_headers=self._revision_headers(revision),
+            )
             return
 
         if norm == "/api/lexicon":
             _require_method(method, ("PUT",))
+            expected = self._require_if_match(store)
             body = self._read_json_body()
             if "entries" not in body:
                 raise ValidationError("缺少 entries 字段")
-            lexicon = store.set_lexicon(body.get("entries"))
-            self._send_json(200, {"lexicon": lexicon})
+            lexicon, revision = store.set_lexicon(body.get("entries"), expected_revision=expected)
+            self._send_json(
+                200,
+                {"lexicon": lexicon, "revision": revision},
+                extra_headers=self._revision_headers(revision),
+            )
             return
 
         if norm == "/api/lexicon/reset":
             _require_method(method, ("POST",))
+            expected = self._require_if_match(store)
             self._read_json_body(required=False)
-            lexicon = store.reset_lexicon()
-            self._send_json(200, {"lexicon": lexicon})
+            lexicon, revision = store.reset_lexicon(expected_revision=expected)
+            self._send_json(
+                200,
+                {"lexicon": lexicon, "revision": revision},
+                extra_headers=self._revision_headers(revision),
+            )
             return
 
         if norm == "/api/demo":
             _require_method(method, ("POST",))
+            expected = self._require_if_match(store)
             self._read_json_body(required=False)
-            project = store.reset_demo()
-            self._send_json(200, {"project": project})
+            project, revision = store.reset_demo(expected_revision=expected)
+            self._send_json(
+                200,
+                {"project": project, "revision": revision},
+                extra_headers=self._revision_headers(revision),
+            )
             return
 
         if norm == "/api/check":
             _require_method(method, ("POST",))
+            expected = self._require_if_match(store)
             body = self._read_json_body()
             if "project" not in body:
                 raise ValidationError("缺少 project 字段")
-            report, project, reports = store.check(body.get("project"))
-            self._send_json(200, {"report": report, "project": project, "reports": reports})
+            report, project, reports, revision = store.check(body.get("project"), expected_revision=expected)
+            self._send_json(
+                200,
+                {"report": report, "project": project, "reports": reports, "revision": revision},
+                extra_headers=self._revision_headers(revision),
+            )
             return
 
         if norm == "/api/reports":
@@ -683,9 +746,12 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
             # v3：批量删除（body {"ids": [...]}，1–100 个非空字符串；未知 id 忽略）。
             # 必须放在 /api/reports/<id> 前缀分支之前，否则会被当作报告 id "bulk-delete"。
             _require_method(method, ("POST",))
+            expected = self._require_if_match(store)
             body = self._read_json_body()
-            result = store.delete_reports(body)
-            self._send_json(200, result)
+            result, revision = store.delete_reports(body, expected_revision=expected)
+            payload = dict(result)
+            payload["revision"] = revision
+            self._send_json(200, payload, extra_headers=self._revision_headers(revision))
             return
 
         if norm.startswith("/api/reports/"):
@@ -695,11 +761,14 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
             if method == "GET":
                 self._send_json(200, {"report": store.get_report(report_id)})
                 return
-            if method == "DELETE":
-                reports = store.delete_report(report_id)
-                self._send_json(200, {"ok": True, "reports": reports})
-                return
             _require_method(method, ("GET", "DELETE"))
+            expected = self._require_if_match(store)
+            reports, revision = store.delete_report(report_id, expected_revision=expected)
+            self._send_json(
+                200,
+                {"ok": True, "reports": reports, "revision": revision},
+                extra_headers=self._revision_headers(revision),
+            )
             return
 
         if norm == "/api/export":

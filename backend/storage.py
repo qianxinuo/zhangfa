@@ -7,6 +7,7 @@
 - 首次运行写入演示项目 + 内置词库（来自 ``backend.samples``）；
 - 原子写 ``state.json``（同目录临时文件 + ``os.replace``，UTF-8、ensure_ascii=False）；
 - 最多保留 30 条审校历史（最新在前）；
+- ``state.json`` 带整数 ``revision``（乐观并发）：每次成功提交 +1，变更请求必须带当前 revision；
 - 导出 Markdown / JSON 到 ``<data_dir>/exports``；
 - 所有 Web 输入的形状 / 枚举校验（错误信息为中文；v1 字段错误 → 400，v2/v3 新增字段错误 → 422）；
 - v1/v2 旧 state 的词库在载入时一次性迁移到 v3（7 库 / 5 级极性），旧报告原样保留。
@@ -2231,13 +2232,22 @@ class Storage:
             raw = json.load(fh)
         return self._coerce_state(raw)
 
-    def _save_state(self, state: dict) -> None:
-        """原子写：同目录临时文件 → fsync → os.replace。"""
-        payload = json.dumps(state, ensure_ascii=False, indent=2, default=_json_default)
+    def _write_state_temp(self, state: dict) -> str:
+        """序列化并写到同目录临时文件（fsync 完成）；尚未替换 state.json。
+
+        DATA-04：把最重的 JSON 序列化、写盘与 fsync 放到调用方锁外执行，提交时只需
+        短暂持锁做 revision 复核 + ``os.replace``。成功时返回临时文件路径，调用方
+        必须随后调用 :meth:`_publish_state_temp`，或自行清理该文件。
+        """
+        try:
+            payload = json.dumps(state, ensure_ascii=False, indent=2, default=_json_default, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise StorageError("保存数据失败：状态包含无法序列化的数据") from exc
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            raise StorageError(f"无法写入数据目录 {self.data_dir}：{exc}") from exc
+            logger.error("创建数据目录失败（%s）：%s", self.data_dir, exc)
+            raise StorageError(f"无法写入数据目录 {self.data_dir}：请检查路径与写入权限") from exc
         tmp_name: Optional[str] = None
         try:
             fd, tmp_name = tempfile.mkstemp(prefix="state.json.", suffix=".tmp", dir=str(self.data_dir))
@@ -2249,20 +2259,45 @@ class Storage:
                     os.fsync(fh.fileno())
                 except OSError:
                     pass
-            os.replace(tmp_name, self.state_path)
-            tmp_name = None
         except OSError as exc:
-            raise StorageError(f"保存数据失败：{exc}") from exc
-        finally:
+            logger.error("写入 state.json 失败：%s", exc)
             if tmp_name:
                 try:
                     os.unlink(tmp_name)
                 except OSError:
                     pass
+            raise StorageError("保存数据失败：无法写入 state.json，请检查磁盘空间与写入权限（原文件未改动）") from exc
+        return tmp_name
+
+    def _publish_state_temp(self, tmp_name: str) -> None:
+        """把已写好的临时文件原子替换为 state.json（调用方负责 revision 复核/清理）。"""
+        try:
+            os.replace(tmp_name, self.state_path)
+        except OSError as exc:
+            logger.error("写入 state.json 失败：%s", exc)
+            raise StorageError("保存数据失败：无法写入 state.json，请检查磁盘空间与写入权限（原文件未改动）") from exc
+
+    @staticmethod
+    def _discard_state_temp(tmp_name: Optional[str]) -> None:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+    def _save_state(self, state: dict) -> None:
+        """原子写：同目录临时文件 → fsync → os.replace；严格 JSON（allow_nan=False）。"""
+        tmp_name = self._write_state_temp(state)
+        try:
+            self._publish_state_temp(tmp_name)
+        except StorageError:
+            self._discard_state_temp(tmp_name)
+            raise
 
     # -- 读取 ----------------------------------------------------------------
 
     def _snapshot(self) -> dict:
+        """整库深拷贝快照（兼容旧调用；普通读路径已改为只复制返回值，避免锁内 O(state) 深拷贝）。"""
         with self._lock:
             self._ensure_loaded()
             return copy.deepcopy(self._state)  # type: ignore[arg-type]
@@ -2271,75 +2306,136 @@ class Storage:
         return [summarize_report(item) for item in reports if isinstance(item, dict)]
 
     def bootstrap(self) -> dict:
-        state = self._snapshot()
-        lexicon = state["lexicon"]
-        reports = state["reports"]
+        # DATA-04：锁内只抓不可变引用，深拷贝与摘要计算放到锁外；状态写入采用整库替换，
+        # 因此这里取到的旧引用在锁释放后仍是稳定快照。
+        with self._lock:
+            self._ensure_loaded()
+            state = self._state or {}
+            project = state["project"]
+            lexicon = state["lexicon"]
+            reports = state["reports"]
+            revision = int(state.get("revision", 0))
         return {
-            "project": state["project"],
-            "lexicon": lexicon,
+            "project": copy.deepcopy(project),
+            "lexicon": copy.deepcopy(lexicon),
             "reports": self._summaries(reports),
+            "revision": revision,
             "meta": {
                 "dataDir": str(self.data_dir),
                 "lexiconCount": len(lexicon),
                 "reportCount": len(reports),
                 "version": APP_VERSION,
+                "engineVersion": _engine_version(),
             },
         }
 
     def get_project(self) -> dict:
-        return self._snapshot()["project"]
+        with self._lock:
+            self._ensure_loaded()
+            project = self._state["project"]  # type: ignore[index]
+        return copy.deepcopy(project)
 
     def get_lexicon(self) -> list:
-        return self._snapshot()["lexicon"]
+        with self._lock:
+            self._ensure_loaded()
+            lexicon = self._state["lexicon"]  # type: ignore[index]
+        return copy.deepcopy(lexicon)
 
     def list_reports(self) -> list[dict]:
-        return self._summaries(self._snapshot()["reports"])
+        with self._lock:
+            self._ensure_loaded()
+            reports = list(self._state["reports"])  # type: ignore[index]
+        return self._summaries(reports)
 
     def get_report(self, report_id: Any) -> dict:
         rid = normalize_report_id(report_id)
-        state = self._snapshot()
-        for report in state["reports"]:
-            if isinstance(report, dict) and str(report.get("id")) == rid:
-                return report
+        found: Optional[dict] = None
+        with self._lock:
+            self._ensure_loaded()
+            for report in self._state["reports"]:  # type: ignore[index]
+                if isinstance(report, dict) and str(report.get("id")) == rid:
+                    found = report
+                    break
+        if found is not None:
+            return copy.deepcopy(found)
         raise NotFoundError("未找到该审校报告，可能已被删除")
 
     # -- 写入 ----------------------------------------------------------------
 
-    def _commit(self, new_state: dict) -> None:
-        """先落盘，成功后再替换内存状态（失败时内存保持旧值）。"""
+    def _current_revision_locked(self) -> int:
+        self._ensure_loaded()
+        state = self._state or {}
+        revision = state.get("revision", 0)
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            return 0
+        return revision
+
+    def revision(self) -> int:
+        """当前 state revision（只读；用于 If-Match 缺失/格式非法时回传当前值）。"""
+        with self._lock:
+            return self._current_revision_locked()
+
+    def _require_revision_locked(self, expected: Any) -> int:
+        """锁内校验 expected revision；不符/缺失/非法分别抛 409/428/400（含当前值）。"""
+        current = self._current_revision_locked()
+        if expected is None:
+            raise RevisionRequiredError("缺少 If-Match 请求头：请先读取当前 revision 后重试", revision=current)
+        if isinstance(expected, bool) or not isinstance(expected, int) or expected < 0:
+            raise RevisionInvalidError('If-Match 头必须为当前 revision 整数（如 3 或 "3"）', revision=current)
+        if expected != current:
+            raise RevisionConflictError(
+                f"数据已被其他操作更新（当前 revision 为 {current}，请求基于 {expected}），请刷新后重试",
+                revision=current,
+            )
+        return current
+
+    def assert_revision(self, expected: Any) -> int:
+        """校验 If-Match 是否等于当前 revision；不符即抛 409（无任何副作用）。"""
+        with self._lock:
+            return self._require_revision_locked(expected)
+
+    def _commit(self, new_state: dict, *, expected_revision: Any) -> int:
+        """先校验 revision、再落盘、成功后才替换内存状态（失败时磁盘与内存都保持旧值）。
+
+        返回提交后的新 revision（旧值 + 1）。
+        """
+        current = self._require_revision_locked(expected_revision)
+        new_revision = current + 1
+        new_state["revision"] = new_revision
         self._save_state(new_state)
         self._state = new_state
+        return new_revision
 
-    def set_project(self, payload: Any) -> dict:
+    def set_project(self, payload: Any, *, expected_revision: Any = None) -> tuple[dict, int]:
         project = validate_project(payload)
         with self._lock:
             self._ensure_loaded()
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             project["updatedAt"] = now_iso()
             new_state["project"] = project
-            self._commit(new_state)
-            return copy.deepcopy(project)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return copy.deepcopy(project), new_revision
 
-    def set_lexicon(self, entries: Any) -> list[dict]:
+    def set_lexicon(self, entries: Any, *, expected_revision: Any = None) -> tuple[list[dict], int]:
         lexicon = validate_lexicon(entries)
         with self._lock:
             self._ensure_loaded()
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             new_state["lexicon"] = lexicon
-            self._commit(new_state)
-            return copy.deepcopy(lexicon)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return copy.deepcopy(lexicon), new_revision
 
-    def reset_lexicon(self) -> list[dict]:
+    def reset_lexicon(self, *, expected_revision: Any = None) -> tuple[list[dict], int]:
         lexicon = _seed_v3_entries()
         with self._lock:
             self._ensure_loaded()
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             new_state["lexicon"] = lexicon
             new_state["lexiconSeedVersion"] = _seed_version()
-            self._commit(new_state)
-            return copy.deepcopy(lexicon)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return copy.deepcopy(lexicon), new_revision
 
-    def reset_demo(self) -> dict:
+    def reset_demo(self, *, expected_revision: Any = None) -> tuple[dict, int]:
         from backend import samples  # noqa: PLC0415
 
         project = validate_project(samples.default_project())
@@ -2348,13 +2444,18 @@ class Storage:
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             project["updatedAt"] = now_iso()
             new_state["project"] = project
-            self._commit(new_state)
-            return copy.deepcopy(project)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return copy.deepcopy(project), new_revision
 
-    def check(self, payload: Any) -> tuple[dict, dict, list[dict]]:
+    def check(self, payload: Any, *, expected_revision: Any = None) -> tuple[dict, dict, list[dict], int]:
         """保存项目 → 用已存词库调用引擎分析 → 生成报告入历史（事务式一次落盘）。
 
-        返回 ``(report, project, reports_summaries)``。
+        DATA-04：长文分析（``engine.analyze``）、报告规范化、摘要计算、state 序列化与写临时文件
+        全部在锁外执行；锁内只做 revision 校验/取词库快照，以及提交时的「复核 revision →
+        os.replace → 替换内存引用」。期间有写入时提交阶段复核失败 → 409，丢弃临时文件，
+        不提交旧结果。任何异常都不会留下半提交 state。
+
+        返回 ``(report, project, reports_summaries, new_revision)``。
         """
         project = validate_project(payload)
         if not project["article"].strip():
@@ -2362,33 +2463,68 @@ class Storage:
 
         from backend import engine  # noqa: PLC0415
 
+        # 阶段 1（短锁）：校验 revision + 取词库快照；随后立即释放锁，供 GET / 其他请求并发。
         with self._lock:
             self._ensure_loaded()
-            new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
-            lexicon_snapshot = copy.deepcopy(new_state["lexicon"])
-            try:
-                report = engine.analyze(copy.deepcopy(project), lexicon_snapshot)
-            except ValueError as exc:
-                raise ValidationError(str(exc) or "文章内容为空") from exc
+            self._require_revision_locked(expected_revision)
+            lexicon_snapshot = copy.deepcopy(self._state["lexicon"])  # type: ignore[index]
 
-            now = now_iso()
-            project["updatedAt"] = now
+        # 阶段 2（无锁）：长文计算可以耗时数秒，不得阻塞并发读。
+        try:
+            report = engine.analyze(copy.deepcopy(project), lexicon_snapshot)
+        except ValueError as exc:
+            raise ValidationError(str(exc) or "文章内容为空") from exc
+
+        # 阶段 3a（短锁）：再次校验 revision，只抓取不可变读快照与已用报告 id。
+        # 不在这里做任何 O(整库) 的深拷贝/序列化——这些全部移到锁外。
+        with self._lock:
+            self._ensure_loaded()
+            self._require_revision_locked(expected_revision)
+            base_state = self._state
+            assert base_state is not None
+            revision = int(base_state.get("revision", 0))
             used_ids = {
                 str(item.get("id"))
-                for item in new_state["reports"]
+                for item in base_state["reports"]
                 if isinstance(item, dict) and item.get("id")
             }
-            report = _finalize_report(report, project, used_ids)
-            new_state["project"] = project
-            new_state["reports"] = ([report] + list(new_state["reports"]))[:MAX_REPORTS]
-            self._commit(new_state)
-            return (
-                copy.deepcopy(report),
-                copy.deepcopy(project),
-                self._summaries(new_state["reports"]),
-            )
 
-    def delete_report(self, report_id: Any) -> list[dict]:
+        # 阶段 3b（无锁）：规范化报告、生成摘要、构建写时复制的新 state。
+        # 旧 state 永不原地修改（所有写入都是整库替换），因此这里共享旧报告引用是安全的。
+        now = now_iso()
+        project["updatedAt"] = now
+        try:
+            report = _finalize_report(report, project, used_ids)
+        except (TypeError, ValueError, OverflowError) as exc:
+            logger.error("分析结果规范化失败：%s", exc)
+            raise StorageError("分析结果无效，未保存：报告内容不完整或含非法数值") from exc
+        new_state = dict(base_state)
+        new_state["project"] = project
+        new_state["reports"] = ([report] + list(base_state["reports"]))[:MAX_REPORTS]
+        new_state["revision"] = revision + 1
+        # 先完成全部摘要计算（可能因脏数据失败），成功后才写盘；避免半提交或“已落盘却 500”。
+        summaries = self._summaries(new_state["reports"])
+
+        # 阶段 3c（无锁）：序列化 + 写同目录临时文件（含 fsync）——最重的部分不持锁。
+        tmp_name: Optional[str] = self._write_state_temp(new_state)
+        try:
+            # 阶段 3d（极短锁）：revision 未变才原子替换并发布内存状态；否则丢弃临时文件。
+            with self._lock:
+                self._require_revision_locked(expected_revision)
+                self._publish_state_temp(tmp_name)
+                tmp_name = None
+                self._state = new_state
+                new_revision = revision + 1
+        finally:
+            self._discard_state_temp(tmp_name)
+        return (
+            copy.deepcopy(report),
+            copy.deepcopy(project),
+            summaries,
+            new_revision,
+        )
+
+    def delete_report(self, report_id: Any, *, expected_revision: Any = None) -> tuple[list[dict], int]:
         rid = normalize_report_id(report_id)
         with self._lock:
             self._ensure_loaded()
@@ -2397,10 +2533,11 @@ class Storage:
             if len(reports) == len(new_state["reports"]):
                 raise NotFoundError("未找到该审校报告，可能已被删除")
             new_state["reports"] = reports
-            self._commit(new_state)
-            return self._summaries(reports)
+            summaries = self._summaries(reports)
+            new_revision = self._commit(new_state, expected_revision=expected_revision)
+            return summaries, new_revision
 
-    def delete_reports(self, payload: Any) -> dict:
+    def delete_reports(self, payload: Any, *, expected_revision: Any = None) -> tuple[dict, int]:
         """批量删除审校报告（POST /api/reports/bulk-delete）。
 
         body ``{"ids": [...]}``：1–100 个非空字符串，去重；未知 id 忽略；空数组 / 类型错 → 422。
@@ -2430,6 +2567,7 @@ class Storage:
 
         with self._lock:
             self._ensure_loaded()
+            current = self._require_revision_locked(expected_revision)
             new_state = copy.deepcopy(self._state)  # type: ignore[arg-type]
             wanted = set(ids)
             kept: list[dict] = []
@@ -2440,14 +2578,16 @@ class Storage:
                     deleted_ids.append(rid)
                 else:
                     kept.append(item)
+            new_revision = current
             if deleted_ids:
                 new_state["reports"] = kept
-                self._commit(new_state)
-            return {
+                new_revision = self._commit(new_state, expected_revision=expected_revision)
+            result = {
                 "deleted": len(deleted_ids),
                 "deletedIds": deleted_ids,
                 "reports": self._summaries(kept),
             }
+            return result, new_revision
 
     # -- 导出 ----------------------------------------------------------------
 
