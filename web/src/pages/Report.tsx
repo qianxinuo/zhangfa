@@ -9,6 +9,7 @@ import {
   BookOpenText,
   Bot,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ChevronUp,
   CircleAlert,
@@ -416,6 +417,25 @@ function fmtAbs(value: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
+/** 当前引擎版本的回退值：仅当 bootstrap.meta.engineVersion 暂缺时使用；后端就绪后以 meta 为准。 */
+const FALLBACK_ENGINE_VERSION = '4.2.0';
+
+/**
+ * 档案编号展示格式：rep_20261221_213721_3465ea → REP-20261221-3465EA。
+ * 保留生成日期与完整短码，不再把 id 截成 ``REP20261``；无法识别的 id 原样大写展示。
+ */
+function formatReportSerial(rawId: unknown): { display: string; raw: string } {
+  const raw = text(rawId).trim();
+  if (!raw) return { display: '', raw: '' };
+  const matched = /^rep[_-]?(\d{8})[_-]?(\d{6})?[_-]?([0-9a-z]+)$/i.exec(raw);
+  if (!matched) return { display: raw.toUpperCase(), raw };
+  const [, date, , suffix] = matched;
+  return {
+    display: suffix ? `REP-${date}-${suffix.toUpperCase()}` : `REP-${date}`,
+    raw,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Normalised report data                                              */
 /* ------------------------------------------------------------------ */
@@ -433,6 +453,8 @@ interface NormalizedShare {
   diff: number;
   status: CheckStatus;
   matchedChars: number;
+  /** 词库命中字数；旧报告未记录时为 null。 */
+  hitWordChars: number | null;
   note: string;
 }
 
@@ -1653,6 +1675,10 @@ function normalizeReport(report: Report): NormalizedReport {
       diff,
       status,
       matchedChars: count(raw?.matchedChars, 0),
+      hitWordChars:
+        raw && typeof raw.hitWordChars === 'number' && Number.isFinite(raw.hitWordChars)
+          ? Math.max(0, raw.hitWordChars)
+          : null,
       note: text(raw?.note).trim(),
     };
   });
@@ -2153,15 +2179,27 @@ function ReportHeader({
   onPrint: () => void;
   onBack: () => void;
 }) {
+  const { toast } = useApp();
   const title = text(report.projectTitle).trim() || '未命名审校';
   const chapter = text(report.chapterLabel).trim();
   const createdAt = text(report.createdAt);
-  const serial = text(report.id)
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .slice(0, 8)
-    .toUpperCase();
+  const serial = formatReportSerial(report.id);
   const wordCount = count(report.wordCount, 0);
   const paragraphCount = count(report.paragraphCount, 0);
+
+  const handleCopySerial = useCallback(async () => {
+    if (!serial.raw) return;
+    try {
+      const copied = await copyTextToClipboard(serial.raw);
+      if (copied) {
+        toast(`已复制档案编号 ${serial.raw}，可用于对照导出文件与历史记录。`, { tone: 'success' });
+      } else {
+        toast('没能自动复制档案编号，请手动选中复制。', { tone: 'error' });
+      }
+    } catch {
+      toast('复制失败，请手动选中档案编号复制。', { tone: 'error' });
+    }
+  }, [serial.raw, toast]);
 
   return (
     <header className="report-head">
@@ -2170,7 +2208,23 @@ function ReportHeader({
           <span className="report-head__eyebrow-line" aria-hidden="true" />
           <span>REVIEW REPORT · 审校报告</span>
         </div>
-        {serial && <div className="report-head__serial">档案编号 · {serial}</div>}
+        {serial.display && (
+          <div className="report-head__serial-row">
+            <span className="report-head__serial" title={`完整档案编号：${serial.raw}`}>
+              档案编号 · {serial.display}
+            </span>
+            <button
+              type="button"
+              className="report-head__serial-copy"
+              onClick={() => void handleCopySerial()}
+              aria-label={`复制完整档案编号 ${serial.raw}`}
+              title={`复制完整编号：${serial.raw}`}
+            >
+              <Copy size={12} aria-hidden="true" />
+              复制编号
+            </button>
+          </div>
+        )}
       </div>
       <div className="report-head__main">
         <div className="report-head__titles">
@@ -2232,34 +2286,163 @@ function ReportHeader({
 }
 
 /* ------------------------------------------------------------------ */
+/* D-07 · Old report notice                                            */
+/* ------------------------------------------------------------------ */
+
+function OldReportNotice({
+  report,
+  reportVersion,
+  currentVersion,
+  onRecheck,
+}: {
+  report: Report;
+  reportVersion: string;
+  currentVersion: string;
+  onRecheck: () => void;
+}) {
+  const score = count(report.score, 0);
+  return (
+    <aside className="report-old-note" role="status" aria-label="旧报告提示">
+      <span className="report-old-note__icon" aria-hidden="true">
+        <History size={16} />
+      </span>
+      <div className="report-old-note__body">
+        <p className="report-old-note__title">旧规则生成 · 评分仅供参考 · 建议重新审校</p>
+        <p className="report-old-note__text">
+          {reportVersion ? (
+            <>
+              本报告由引擎 <strong>v{reportVersion}</strong> 生成，当前引擎为 <strong>v{currentVersion}</strong>。
+            </>
+          ) : (
+            <>
+              本报告未记录生成时的引擎版本，当前引擎为 <strong>v{currentVersion}</strong>。
+            </>
+          )}{' '}
+          原分数 <strong>{fmtInt(score)}</strong> 分与问题清单按生成时规则保留，评分仅供参考，不会自动重算，也不会静默改分；重新审校会按当前规则生成一份新报告，不修改这份旧报告。
+        </p>
+      </div>
+      <button type="button" className="report-old-note__action" onClick={onRecheck}>
+        返回工作台重新审校
+      </button>
+    </aside>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Sticky section nav                                                  */
 /* ------------------------------------------------------------------ */
 
 function ReportNav({ active, onJump }: { active: SectionId; onJump: (id: SectionId) => void }) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [canPrev, setCanPrev] = useState(false);
+  const [canNext, setCanNext] = useState(false);
+
+  const updateArrows = useCallback(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const max = Math.max(0, track.scrollWidth - track.clientWidth);
+    setCanPrev(track.scrollLeft > 2);
+    setCanNext(max > 2 && track.scrollLeft < max - 2);
+  }, []);
+
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return undefined;
+    updateArrows();
+    track.addEventListener('scroll', updateArrows, { passive: true });
+    window.addEventListener('resize', updateArrows);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateArrows);
+      observer.observe(track);
+    }
+    return () => {
+      track.removeEventListener('scroll', updateArrows);
+      window.removeEventListener('resize', updateArrows);
+      observer?.disconnect();
+    };
+  }, [updateArrows]);
+
+  /* 窄屏下当前章节被滚动出目录视口时，把它带回可见范围（居中）。 */
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track || track.scrollWidth <= track.clientWidth + 2) return;
+    const activeItem = track.querySelector<HTMLElement>('.report-nav__item.is-active');
+    if (!activeItem) return;
+    const trackRect = track.getBoundingClientRect();
+    const itemRect = activeItem.getBoundingClientRect();
+    const margin = 14;
+    if (itemRect.left >= trackRect.left + margin && itemRect.right <= trackRect.right - margin) return;
+    const reduce =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const targetLeft =
+      track.scrollLeft + (itemRect.left - trackRect.left) - (trackRect.width - itemRect.width) / 2;
+    track.scrollTo({ left: Math.max(0, targetLeft), behavior: reduce ? 'auto' : 'smooth' });
+  }, [active]);
+
+  const scrollTrack = useCallback((direction: -1 | 1) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const amount = Math.max(120, Math.round(track.clientWidth * 0.72));
+    const reduce =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    track.scrollBy({ left: direction * amount, behavior: reduce ? 'auto' : 'smooth' });
+  }, []);
+
   return (
     <nav className="report-nav" aria-label="报告章节">
       <span className="report-nav__mark" aria-hidden="true">
         <ListTree size={14} />
         目录
       </span>
-      <div className="report-nav__track">
-        {SECTIONS.map((section, index) => {
-          const isActive = active === section.id;
-          return (
-            <button
-              key={section.id}
-              type="button"
-              className={cn('report-nav__item', isActive && 'is-active')}
-              aria-current={isActive ? 'location' : undefined}
-              onClick={() => onJump(section.id)}
-            >
-              <span className="report-nav__no" aria-hidden="true">
-                {String(index + 1).padStart(2, '0')}
-              </span>
-              <span>{section.label}</span>
-            </button>
-          );
-        })}
+      <div className="report-nav__track-wrap">
+        <button
+          type="button"
+          className="report-nav__arrow report-nav__arrow--prev"
+          aria-label="向前查看章节"
+          aria-controls="report-nav-track"
+          disabled={!canPrev}
+          onClick={() => scrollTrack(-1)}
+        >
+          <ChevronLeft size={16} aria-hidden="true" />
+        </button>
+        <div
+          className="report-nav__track"
+          id="report-nav-track"
+          ref={trackRef}
+          role="group"
+          aria-label="章节列表"
+        >
+          {SECTIONS.map((section, index) => {
+            const isActive = active === section.id;
+            return (
+              <button
+                key={section.id}
+                type="button"
+                className={cn('report-nav__item', isActive && 'is-active')}
+                aria-current={isActive ? 'location' : undefined}
+                onClick={() => onJump(section.id)}
+              >
+                <span className="report-nav__no" aria-hidden="true">
+                  {String(index + 1).padStart(2, '0')}
+                </span>
+                <span>{section.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          className="report-nav__arrow report-nav__arrow--next"
+          aria-label="向后查看章节"
+          aria-controls="report-nav-track"
+          disabled={!canNext}
+          onClick={() => scrollTrack(1)}
+        >
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
       </div>
     </nav>
   );
@@ -2441,9 +2624,20 @@ function ShareRow({ share, index }: { share: NormalizedShare; index: number }) {
           </div>
           <div className="share-row__meta">
             <span className={cn('share-row__delta', `share-row__delta--${deltaKind}`)}>{deltaText}</span>
-            <span className="share-row__chars">
+            <span
+              className="share-row__chars"
+              title="覆盖字数：归属本要素的全部字数，含未命中词库的字；不等于命中字数。"
+            >
               覆盖 <strong>{fmtInt(share.matchedChars)}</strong> 字
             </span>
+            {share.hitWordChars !== null && (
+              <span
+                className="share-row__hits"
+                title="词库命中字数：归属本要素且真正命中词库的字数。"
+              >
+                词库命中 <strong>{fmtInt(share.hitWordChars)}</strong> 字
+              </span>
+            )}
             {share.note && <span className="share-row__note">{share.note}</span>}
           </div>
         </>
@@ -2461,6 +2655,7 @@ function SharesSection({ data }: { data: NormalizedReport }) {
   const enabledShares = data.shares.filter((share) => share.enabled);
   const actualSum = enabledShares.reduce((sum, share) => sum + Math.max(0, share.actual), 0);
   const visibleSegments = enabledShares.filter((share) => share.actual > 0);
+  const hasHitWordChars = enabledShares.some((share) => share.hitWordChars !== null);
 
   return (
     <section id="report-balance" className="report-section" aria-labelledby="report-balance-title">
@@ -2524,6 +2719,17 @@ function SharesSection({ data }: { data: NormalizedReport }) {
             <ShareRow key={share.key} share={share} index={index} />
           ))}
         </ul>
+
+        <p className="shares-note" role="note">
+          <Info size={13} aria-hidden="true" />
+          <span>
+            <strong>口径说明：</strong>“覆盖”是归属该要素的全部字数（含未命中词库的字）；
+            {hasHitWordChars
+              ? '“词库命中”才是其中真正命中词库的字数；'
+              : '本报告未记录词库命中字数，仅显示覆盖字数；'}
+            占比按覆盖字数 ÷ 全文非空白字数计算。
+          </span>
+        </p>
 
         <p className="report-section__foot">
           <Info size={13} aria-hidden="true" />
@@ -3048,6 +3254,14 @@ function RepetitionBlock({
           <p className="lang-lead">
             看两类“用词偷懒”：一种是在同一词性类别里过度依赖某个词，一种是同一个词反复出现。只统计{' '}
             {count.minWordLength} 字及以上的词，同形词跨类别分开计数。
+          </p>
+          <p className="lang-rep__print-note">
+            <Info size={13} aria-hidden="true" />
+            <span>
+              {anyOver
+                ? '打印版仅列示超限词条，未超限词条已省略；完整词频明细请在报告页查看。'
+                : '本次用词复用未发现超限词条：打印版省略两张词频明细表，仅保留上述校验摘要；完整明细请在报告页查看。'}
+            </span>
           </p>
           <div className="lang-rep">
             {share.available ? (
@@ -4104,6 +4318,13 @@ function DiversityCard({
               <strong>{fmtInt(openingViolations.length)}</strong> 个。
             </p>
           )}
+          <p className="rp-diversity__print-note">
+            <Info size={13} aria-hidden="true" />
+            <span>
+              打印版保留总览统计、句式分布与句首锚点概览，省略 {fmtInt(diversity.violations.length)}{' '}
+              个违规窗口的逐句明细与每句列表；完整明细请在报告页查看。
+            </span>
+          </p>
 
           <div className="rp-diversity__section">
             <div className="rp-block-head">
@@ -4139,7 +4360,7 @@ function DiversityCard({
             )}
           </div>
 
-          <div className="rp-diversity__section">
+          <div className="rp-diversity__section rp-diversity__section--pattern">
             <div className="rp-block-head">
               <span className="rp-block-head__label">句式违规窗口</span>
               <span className="rp-block-head__meta">
@@ -4251,6 +4472,7 @@ function DiversityCard({
                   </span>
                 </p>
 
+                <div className="rp-opening-violations">
                 <div className="rp-block-head rp-block-head--sub">
                   <span className="rp-block-head__label">句首锚点违规窗口</span>
                   <span className="rp-block-head__meta">
@@ -4328,6 +4550,7 @@ function DiversityCard({
                     </span>
                   </p>
                 )}
+                </div>
               </>
             ) : (
               <p className="rp-diversity__legacy-note">
@@ -4339,7 +4562,7 @@ function DiversityCard({
             )}
           </div>
 
-          <div className="rp-diversity__section">
+          <div className="rp-diversity__section rp-diversity__section--lines">
             <div className="rp-diversity__toggle-row">
               <button
                 type="button"
@@ -5680,19 +5903,43 @@ function PromptSection({ prompt }: { prompt: string }) {
                 <h3 className="prompt-card__title">审校复检提示词</h3>
               </div>
             </div>
-            <Button
-              variant="ink"
-              size="sm"
-              icon={<Copy size={14} aria-hidden="true" />}
-              loading={copying}
-              disabled={copying}
-              onClick={() => void handleCopy()}
-            >
-              {copying ? '复制中…' : '复制 AI 提示词'}
-            </Button>
+            <div className="prompt-card__actions">
+              <button
+                type="button"
+                className="report-more-btn prompt-card__toggle"
+                aria-expanded={open}
+                aria-controls="report-prompt-sheet"
+                onClick={() => setOpen((value) => !value)}
+              >
+                {open ? (
+                  <>
+                    <ChevronUp size={15} aria-hidden="true" />
+                    收起提示词
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown size={15} aria-hidden="true" />
+                    展开全部提示词
+                  </>
+                )}
+              </button>
+              <Button
+                variant="ink"
+                size="sm"
+                icon={<Copy size={14} aria-hidden="true" />}
+                loading={copying}
+                disabled={copying}
+                onClick={() => void handleCopy()}
+              >
+                {copying ? '复制中…' : '复制 AI 提示词'}
+              </Button>
+            </div>
           </div>
           <p className="prompt-card__hint">
             只读 · 共 {fmtInt(prompt.length)} 字符 · 已包含正文、审校要求与问题清单；复制后可直接粘贴给另一个 AI。
+          </p>
+          <p className="prompt-card__print-note">
+            打印版仅保留提示词说明，未输出全文（共 {fmtInt(prompt.length)} 字符）。请在报告页展开查看，或导出 Markdown / JSON 获取完整提示词。
           </p>
           <div
             id="report-prompt-sheet"
@@ -5707,25 +5954,6 @@ function PromptSection({ prompt }: { prompt: string }) {
             </pre>
             {!open && <div className="prompt-sheet__fade" aria-hidden="true" />}
           </div>
-          <button
-            type="button"
-            className="report-more-btn prompt-card__more"
-            aria-expanded={open}
-            aria-controls="report-prompt-sheet"
-            onClick={() => setOpen((value) => !value)}
-          >
-            {open ? (
-              <>
-                <ChevronUp size={15} aria-hidden="true" />
-                收起提示词
-              </>
-            ) : (
-              <>
-                <ChevronDown size={15} aria-hidden="true" />
-                展开全部提示词 · 共 {fmtInt(prompt.length)} 字符
-              </>
-            )}
-          </button>
         </div>
       )}
     </section>
@@ -5823,6 +6051,7 @@ function ReportColophon({ data, createdAt }: { data: NormalizedReport; createdAt
 
 function ReportDocument({
   report,
+  currentEngineVersion,
   exporting,
   onExport,
   onPrint,
@@ -5830,6 +6059,7 @@ function ReportDocument({
   onHistory,
 }: {
   report: Report;
+  currentEngineVersion: string;
   exporting: ExportFormat | null;
   onExport: (format: ExportFormat) => void;
   onPrint: () => void;
@@ -5856,10 +6086,31 @@ function ReportDocument({
   }, []);
 
   const jumpToSection = useCallback((id: SectionId) => {
-    const target = docRef.current?.querySelector<HTMLElement>(`#${id}`);
-    if (!target) return;
+    const root = docRef.current;
+    const target = root?.querySelector<HTMLElement>(`#${id}`);
+    if (!root || !target) return;
     setActiveSection(id);
-    target.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+    const behavior: ScrollBehavior = reducedMotion() ? 'auto' : 'smooth';
+    const scroller = root.closest<HTMLElement>('.page-scroll');
+    if (!scroller) {
+      target.scrollIntoView({ behavior, block: 'start' });
+      return;
+    }
+    /* Sticky nav is out of flow: subtract its height when present so the
+       heading lands just below it on every breakpoint (nowrap or wrapped). */
+    const nav = root.querySelector<HTMLElement>('.report-nav');
+    const navStyle = nav ? window.getComputedStyle(nav) : null;
+    const navSticky = Boolean(nav && navStyle && (navStyle.position === 'sticky' || navStyle.position === 'fixed'));
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    /* Use the nav's sticky inset, not its current in-flow position: when the
+       page is still at the top the nav has not stuck yet, and subtracting its
+       in-flow offset would undershoot and leave the target under the sticky bar. */
+    const stickyTop = navStyle ? Number.parseFloat(navStyle.top) : 0;
+    const offset = navSticky && nav ? (Number.isFinite(stickyTop) ? stickyTop : 0) + nav.offsetHeight + 14 : 14;
+    const targetTop = target.getBoundingClientRect().top - scrollerTop + scroller.scrollTop;
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const top = Math.min(maxScroll, Math.max(0, targetTop - offset));
+    scroller.scrollTo({ top, behavior });
   }, []);
 
   const handleLocate = useCallback((position: number) => {
@@ -5933,6 +6184,9 @@ function ReportDocument({
 
   const reportTitle = text(report.projectTitle).trim() || '未命名审校';
   const createdAt = text(report.createdAt);
+  const reportEngineVersion =
+    text(report.engineVersion).trim() || text(report.meta?.version).trim();
+  const isOldEngine = reportEngineVersion !== currentEngineVersion;
 
   return (
     <article className="report-doc" ref={docRef} aria-labelledby="report-title">
@@ -5944,6 +6198,14 @@ function ReportDocument({
         onBack={onEdit}
       />
       <ReportNav active={activeSection} onJump={jumpToSection} />
+      {isOldEngine && (
+        <OldReportNotice
+          report={report}
+          reportVersion={reportEngineVersion}
+          currentVersion={currentEngineVersion}
+          onRecheck={onEdit}
+        />
+      )}
       <ReportHero data={data} />
       <SharesSection data={data} />
       <LanguageSection data={data} />
@@ -6153,7 +6415,7 @@ function LoadingReport() {
 /* ------------------------------------------------------------------ */
 
 export default function ReportPage() {
-  const { activeReport, reports, openReport, navigate, toast, loadDemo, loading } = useApp();
+  const { activeReport, reports, openReport, navigate, toast, loadDemo, loading, meta } = useApp();
   const rootRef = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -6252,6 +6514,7 @@ export default function ReportPage() {
 
   const goWorkbench = useCallback(() => navigate('workbench'), [navigate]);
   const goHistory = useCallback(() => navigate('history'), [navigate]);
+  const currentEngineVersion = text(meta?.engineVersion).trim() || FALLBACK_ENGINE_VERSION;
 
   return (
     <div className="report-page" ref={rootRef}>
@@ -6259,6 +6522,7 @@ export default function ReportPage() {
         <ReportDocument
           key={activeReport.id}
           report={activeReport}
+          currentEngineVersion={currentEngineVersion}
           exporting={exporting}
           onExport={handleExport}
           onPrint={handlePrint}

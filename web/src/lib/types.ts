@@ -179,6 +179,8 @@ export interface ElementShareResult {
   diff: number;
   status: CheckStatus;
   matchedChars: number;
+  /** 真正命中词库的字数（4.2.0 起记录；旧报告无此字段）。覆盖字数含未命中词库的字。 */
+  hitWordChars?: number;
   note?: string;
 }
 
@@ -574,6 +576,9 @@ export interface ReportStats {
 export interface Report {
   id: string;
   createdAt: string;
+  /** 生成该报告的引擎版本（旧报告可能缺省）。 */
+  engineVersion?: string;
+  generatedAt?: string;
   projectTitle: string;
   chapterLabel: string;
   articleSnapshot: string;
@@ -622,7 +627,17 @@ export interface BootstrapData {
   project: Project;
   lexicon: LexiconEntry[];
   reports: ReportSummary[];
-  meta: { dataDir: string; lexiconCount: number; reportCount: number; version: string };
+  meta: {
+    dataDir: string;
+    lexiconCount: number;
+    reportCount: number;
+    /** 应用版本，不是引擎版本。 */
+    version: string;
+    /** 当前引擎版本（来自 engine.ENGINE_VERSION；用于旧报告提示，缺省时可回退）。 */
+    engineVersion?: string;
+  };
+  /** 数据版本号（单调递增）；所有变更请求都必须以 If-Match 携带当前版本。 */
+  revision: number;
 }
 
 export interface ApiErrorShape {

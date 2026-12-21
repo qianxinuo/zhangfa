@@ -86,6 +86,53 @@
   white-space: nowrap;
 }
 
+.report-head__serial-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* UI-06：编号可复制完整 id，不把 8 位截断串当作唯一标识。 */
+.report-head__serial-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 253, 249, 0.72);
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.18s var(--ease), border-color 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.report-head__serial-copy svg {
+  flex-shrink: 0;
+  color: var(--cinnabar-dark);
+}
+
+.report-head__serial-copy:hover {
+  border-color: rgba(190, 75, 51, 0.5);
+  background: #fff;
+  color: var(--cinnabar-dark);
+}
+
+.report-head__serial-copy:focus-visible {
+  outline: 2px solid var(--cinnabar);
+  outline-offset: 2px;
+}
+
 .report-head__main {
   display: flex;
   align-items: flex-end;
@@ -285,6 +332,130 @@
 
 .report-nav__item.is-active .report-nav__no {
   color: var(--cinnabar-dark);
+}
+
+/* UI-03：目录轨道 + 翻页箭头（仅在轨道真的溢出时显示）。 */
+.report-nav__track-wrap {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+}
+
+.report-nav__arrow {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper-strong);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background 0.18s var(--ease), border-color 0.18s var(--ease), color 0.18s var(--ease),
+    opacity 0.18s var(--ease);
+}
+
+.report-nav__arrow:hover:not(:disabled) {
+  border-color: rgba(190, 75, 51, 0.45);
+  background: #fff;
+  color: var(--cinnabar-dark);
+}
+
+.report-nav__arrow:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.report-nav__arrow:focus-visible {
+  outline: 2px solid var(--cinnabar);
+  outline-offset: 2px;
+}
+
+/* D-07 · 旧规则报告提示：保留原分数与问题清单，引导返回工作台重新审校。 */
+.report-old-note {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border: 1px solid rgba(173, 138, 79, 0.5);
+  border-left: 3px solid var(--gold-dark);
+  border-radius: 14px;
+  background: rgba(250, 241, 222, 0.72);
+  color: var(--ink-soft);
+}
+
+.report-old-note__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--gold-dark);
+}
+
+.report-old-note__body {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.report-old-note__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+.report-old-note__text {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.report-old-note__text strong {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.report-old-note__action {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 1px solid rgba(173, 138, 79, 0.55);
+  border-radius: 999px;
+  background: #fffdf8;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.18s var(--ease), border-color 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.report-old-note__action:hover {
+  border-color: var(--cinnabar);
+  background: #fff;
+  color: var(--cinnabar-dark);
+}
+
+.report-old-note__action:focus-visible {
+  outline: 2px solid var(--cinnabar);
+  outline-offset: 2px;
 }
 
 /* --------------------------------------------------------------------------
@@ -1254,6 +1425,46 @@
 .share-row__chars strong {
   font-family: var(--font-num);
   font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+/* ENG-09：覆盖字数 ≠ 词库命中字数，分列展示后再给口径说明。 */
+.share-row__hits {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.share-row__hits strong {
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.shares-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 12px 2px 0;
+  font-size: 10.5px;
+  line-height: 1.75;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.shares-note svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--gold-dark);
+}
+
+.shares-note strong {
   font-weight: 600;
   color: var(--ink-soft);
 }
@@ -2730,6 +2941,17 @@
   gap: 10px 16px;
 }
 
+.prompt-card__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.prompt-card__actions .btn {
+  white-space: nowrap;
+}
+
 .prompt-card__title-wrap {
   display: flex;
   align-items: center;
@@ -2782,7 +3004,11 @@
 }
 
 .prompt-sheet.is-open {
-  max-height: none;
+  /* UI-07：展开后只给有限视口，长提示词在代码区内滚动，页高与按钮位置受控。 */
+  max-height: min(60vh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .prompt-sheet__pre {
@@ -2808,6 +3034,7 @@
 
 .prompt-sheet.is-open .prompt-sheet__pre {
   max-height: none;
+  overflow: visible;
 }
 
 .prompt-sheet__pre:focus-visible {
@@ -2854,6 +3081,65 @@
 .prompt-card__more {
   margin-top: 8px;
   margin-left: -6px;
+}
+
+/* 展开/收起按钮移到卡片头部，与复制按钮同排；展开后仍在顶部、位置不跳动。 */
+.prompt-card__toggle {
+  min-height: 32px;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 253, 249, 0.66);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.prompt-card__toggle:hover {
+  border-color: rgba(190, 75, 51, 0.45);
+  background: #fff;
+}
+
+.prompt-card__toggle:focus-visible {
+  outline: 2px solid var(--cinnabar);
+  outline-offset: 2px;
+}
+
+/* 以下说明仅打印时出现，屏幕上用完整内容/控件代替。 */
+.prompt-card__print-note,
+.rp-diversity__print-note,
+.lang-rep__print-note {
+  display: none;
+}
+
+.rp-diversity__print-note,
+.lang-rep__print-note {
+  align-items: flex-start;
+  gap: 6px;
+  margin: 10px 0 0;
+  font-size: 10.5px;
+  line-height: 1.75;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rp-diversity__print-note svg,
+.lang-rep__print-note svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--gold-dark);
+}
+
+.lang-rep__print-note {
+  margin: 0 0 12px;
+}
+
+.prompt-card__print-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.8;
+  color: var(--ink-soft);
 }
 
 /* --------------------------------------------------------------------------
@@ -8450,5 +8736,395 @@
   .opening-badge {
     print-color-adjust: exact !important;
     -webkit-print-color-adjust: exact !important;
+  }
+}
+
+/* ==========================================================================
+   20. 报告页审计修复 · 响应式目录（UI-03 / UI-12）
+   - >1100px：单行完整展示（目录 + 9 项 + 复制/打印按钮不裁切）。
+   - 761–1100px：隐藏“目录”标记，9 项自动换行，始终全部可见、可点。
+   - ≤760px：单行横向滚动 + 前后箭头（明确可操作），当前章节自动滚入视口。
+   ========================================================================== */
+
+@media screen and (max-width: 1100px) {
+  .report-nav {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 7px 9px;
+  }
+
+  .report-nav__mark {
+    display: none;
+  }
+
+  .report-nav__track-wrap {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .report-nav__track {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    overflow-x: visible;
+  }
+
+  .report-nav__item {
+    padding: 6px 9px;
+    font-size: 11.5px;
+  }
+
+  .report-nav__arrow {
+    display: none !important;
+  }
+
+  .report-section,
+  .report-hero,
+  .report-cta,
+  .report-picker,
+  .report-empty {
+    scroll-margin-top: 112px;
+  }
+}
+
+@media screen and (max-width: 760px) {
+  .report-nav {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 7px 8px;
+  }
+
+  .report-nav__track-wrap {
+    flex: 1 1 auto;
+    width: auto;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .report-nav__track {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    padding: 2px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .report-nav__item {
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 12px;
+    scroll-snap-align: center;
+  }
+
+  .report-nav__arrow {
+    display: inline-flex !important;
+    width: 40px;
+    height: 40px;
+  }
+
+  .report-section,
+  .report-hero,
+  .report-cta,
+  .report-picker,
+  .report-empty {
+    scroll-margin-top: 86px;
+  }
+}
+
+@media screen and (max-width: 560px) {
+  .report-nav {
+    gap: 4px;
+    padding: 6px;
+  }
+
+  .report-nav__track-wrap {
+    gap: 4px;
+  }
+
+  .report-nav__item {
+    min-height: 44px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+  }
+
+  .report-nav__arrow {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+  }
+
+  .report-section,
+  .report-hero,
+  .report-cta,
+  .report-picker,
+  .report-empty {
+    scroll-margin-top: 88px;
+  }
+
+  /* UI-12：390 屏下报头/提示词/旧报告提示的触控目标不小于 40px。 */
+  .report-head__serial-copy {
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 10.5px;
+  }
+
+  .report-old-note {
+    padding: 12px;
+    gap: 8px 10px;
+  }
+
+  .report-old-note__action {
+    min-height: 44px;
+    width: 100%;
+  }
+
+  .prompt-card__toggle {
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 11.5px;
+  }
+}
+
+@media (pointer: coarse) {
+  .report-head__serial-copy,
+  .prompt-card__toggle,
+  .report-old-note__action {
+    min-height: 44px;
+  }
+
+  .report-nav__item,
+  .report-nav__arrow {
+    min-height: 44px;
+  }
+}
+
+/* ==========================================================================
+   21. 报告页审计修复 · 打印精简（UI-10）
+   ========================================================================== */
+
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm 11mm;
+  }
+
+  /* 应用外壳的渐变底 + 5px 点阵（global.css .app-main / ::before）会在
+     整份长文档上栅格化，打印前彻底移除；页面白底，阴影一律去掉。 */
+  .app-shell,
+  .app-main,
+  .page-scroll,
+  .report-page,
+  .report-doc {
+    background: #fff !important;
+    background-image: none !important;
+  }
+
+  .app-main::before {
+    display: none !important;
+  }
+
+  .report-page *,
+  .report-page *::before,
+  .report-page *::after {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  .report-hero,
+  .shares-board,
+  .report-panel,
+  .report-reading,
+  .tag-group,
+  .issue-card,
+  .prompt-card,
+  .report-suggestions,
+  .report-issues-clear,
+  .rp-card,
+  .rp-overview,
+  .rp-diversity,
+  .cast-card,
+  .rule-row,
+  .report-cta,
+  .report-colophon,
+  .lang-tally,
+  .lang-block {
+    background: #fff !important;
+    background-image: none !important;
+  }
+
+  .report-hero__wash,
+  .report-hero__ornament,
+  .prompt-card::after,
+  .report-reading__body::before {
+    display: none !important;
+  }
+
+  /* 报头：打印不需要复制编号按钮；保留档案编号与完整 id 的 title 无关。 */
+  .report-head__serial-copy {
+    display: none !important;
+  }
+
+  /* 打印下报头改为纵向排列后，屏幕上的 flex-basis:340px 会变成 340px 留白
+     （首屏标题与总评之间空出 ~250px），这里恢复为内容高度。 */
+  .report-head__titles {
+    flex: 0 0 auto !important;
+  }
+
+  /* 小型渐变背景打印时会被逐块栅格化（52 处渐变 ≈ 2.7MB 位图）：统一退成
+     纯色。配比条/句式条等数据图形本就用实色或下方回退色，装饰性渐变
+     在白底打印稿上不承载信息。 */
+  .report-page *,
+  .report-page *::before,
+  .report-page *::after {
+    background-image: none !important;
+  }
+
+  .prompt-card__icon {
+    background-color: #2d3c34 !important;
+  }
+
+  .rp-pattern__track > span {
+    background-color: var(--gold) !important;
+  }
+
+  .rp-pattern--over .rp-pattern__track > span {
+    background-color: var(--cinnabar) !important;
+  }
+
+  .rp-card::before {
+    background-color: var(--rp-color, var(--gold)) !important;
+  }
+
+  .issue-card__rail {
+    background-color: var(--sev-soft, #f3e5df) !important;
+  }
+
+  .rp-word {
+    background-color: rgba(247, 241, 230, 0.62) !important;
+  }
+
+  .rp-word--ctx {
+    background-color: rgba(241, 231, 210, 0.62) !important;
+  }
+
+  /* 目标刻度原为斜纹渐变；打印改为淡色实条，仍可与实心“实际”条区分。 */
+  .share-bar__fill--target {
+    background-color: var(--el-color, var(--gold)) !important;
+    opacity: 0.3 !important;
+  }
+
+  .report-sec-head__icon {
+    background-color: #f8e9e2 !important;
+  }
+
+  /* 提示词：整块代码不打印，只留一段说明；完整内容走屏幕 / Markdown / JSON 导出。 */
+  .prompt-card__actions,
+  .prompt-card__hint,
+  .prompt-sheet,
+  .prompt-sheet.is-open,
+  .prompt-sheet.is-collapsed {
+    display: none !important;
+  }
+
+  .prompt-card {
+    padding: 12px 14px !important;
+    break-inside: avoid;
+  }
+
+  .prompt-card__head {
+    gap: 4px;
+  }
+
+  .prompt-card__print-note {
+    display: block !important;
+    margin: 8px 0 0 !important;
+    padding: 7px 10px;
+    border: 1px dashed var(--line);
+    border-radius: 8px;
+    font-size: 10.5px !important;
+    line-height: 1.75 !important;
+    color: var(--ink-soft) !important;
+  }
+
+  /* 句式多样性：保留总览、句式分布、句首锚点概览；省略逐句违规明细与每句列表。 */
+  .rp-diversity__section--pattern,
+  .rp-opening-violations,
+  .rp-diversity__section--lines {
+    display: none !important;
+  }
+
+  .rp-diversity__print-note,
+  .lang-rep__print-note {
+    display: flex !important;
+    font-size: 10px !important;
+    line-height: 1.7 !important;
+    color: var(--muted) !important;
+  }
+
+  /* 用词复用：只列超限词条；若没有超限词条，连表带容器一起省略，仅留摘要。 */
+  .lang-rep__table tbody tr:not(.is-over) {
+    display: none !important;
+  }
+
+  .lang-rep__table:not(:has(tbody tr.is-over)) {
+    display: none !important;
+  }
+
+  .lang-rep__panel:has(.lang-rep__table:not(:has(tbody tr.is-over))) .lang-table-wrap {
+    display: none !important;
+  }
+
+  /* 旧报告提示：保留原分数与提示正文，隐藏不可点的按钮。 */
+  .report-old-note {
+    background: #fbf6ea !important;
+    break-inside: avoid;
+  }
+
+  .report-old-note__action {
+    display: none !important;
+  }
+}
+
+/* 22. 触控目标（UI-12）：报告页内的小控件在窄屏 / 粗指针下补到 44px，
+   避免 18px 高的段落跳转按钮、14px 高的 <summary> 与 24px 以下的定位按钮。 */
+@media screen and (max-width: 760px), (pointer: coarse) {
+  .rp-para-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 6px 10px;
+    font-size: 10.5px;
+  }
+
+  .rp-word__examples > summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 6px 0;
+  }
+
+  .report-link-btn {
+    min-height: 44px;
+    padding: 9px 4px;
+  }
+
+  .tag-group__toggle,
+  .report-mini-btn,
+  .lang-linkbtn {
+    min-height: 44px;
+  }
+
+  /* 其余 24–44px 的次要控件（筛选、报头操作、提示词切换、每句列表、回到顶部）
+     在窄屏 / 粗指针下同样补到 44px，落实“优先 44”。 */
+  .issue-filter,
+  .report-head__actions .btn,
+  .report-head__serial-copy,
+  .prompt-card__actions .btn,
+  .prompt-card__toggle,
+  .rp-toggle,
+  .report-cta__top {
+    min-height: 44px;
   }
 }
