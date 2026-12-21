@@ -299,4 +299,4 @@ zhangfa/
 
 ## License
 
-本项目以 [MIT License](LICENSE) 开源，版权归 Zhangfa Contributors 所有（`Copyright (c) 2026 Zhangfa Contributors`）。你可以自由使用、修改、再分发与商用；请保留版权与许可声明。第三方依赖（React、Vite、lucide-react、PyInstaller 等）遵循各自许可证。
+本项目以 [MIT License](LICENSE) 开源，版权归 qianxinuo 所有（`Copyright (c) 2026 qianxinuo`）。你可以自由使用、修改、再分发与商用；请保留版权与许可声明。第三方依赖（React、Vite、lucide-react、PyInstaller 等）遵循各自许可证。

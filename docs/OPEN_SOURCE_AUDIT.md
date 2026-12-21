@@ -109,7 +109,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | `.gitignore` | Python 虚拟环境 / 缓存、`.env` 与私钥、Node 前端、PyInstaller / 构建 / 发布产物、运行时数据与日志、IDE / OS 文件 |
-| `LICENSE` | MIT License（`Copyright (c) 2026 Zhangfa Contributors`；可在推送前替换为你的署名） |
+| `LICENSE` | MIT License（`Copyright (c) 2026 qianxinuo`） |
 | `README.md` | GitHub 项目入口：项目简介、功能亮点、截图、技术栈、安装方式、API 配置说明、使用流程、项目结构、隐私、文档、贡献、License |
 | `docs/USER_GUIDE.md` | 原完整使用手册（原 README）移至 docs/，图片 / 相对链接与自引用已修正，并同步脱敏说明与重建记录 |
 | `docs/OPEN_SOURCE_AUDIT.md` | 本报告 |
@@ -120,7 +120,8 @@
 
 - [ ] 用 `git init` 初始化仓库，`git add -A` 后检查 `git status --short`：确认没有 `state.json`、`exports/`、`.env`、`release/`、`build/`、`web/dist/`、`.tmp_*`、`_qa/`、旧 zip 等。
 - [ ] 运行 `python -X utf8 scripts/secret_scan.py --verbose`，确认高置信度命中为 0、盘符绝对路径为 0。
-- [ ] 把 `LICENSE` 的版权署名改成你希望公开的名字（目前为 `Zhangfa Contributors`），并确认第三方依赖许可（尤其 `vendor/pyinstaller` 再分发条款）。
+- [x] 已将 `LICENSE` 的版权署名设为 `qianxinuo`。
+- [ ] 确认第三方依赖许可（尤其 `vendor/pyinstaller` 再分发条款）。
 - [ ] 将**重建后的** `章法-v1.0.0-win64.zip` 上传到 GitHub Releases；不要再使用脱敏前生成的旧包；Git 仓库本身不提交 exe / zip（`.gitignore` 已排除）。
 - [ ] 不要把本地语料目录、`_qa/private/` 或其中的采词报告加入仓库；需要复核语料时在本机设置 `ZHANGFA_CORPUS_DIR` 即可。
 - [ ] 推送后运行一次 GitHub Secret Scanning / `gitleaks detect`（若可用）；全新仓库没有历史提交，若从旧仓库迁移则旧历史必须另行清理。
