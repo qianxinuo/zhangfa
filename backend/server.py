@@ -2,12 +2,15 @@
 
 用法::
 
-    python -m backend.server --port 8787 --data-dir .\data\zhangfa
+    python -m backend.server --port 8787 --data-dir .\\data\\zhangfa
 
-- 只监听 ``127.0.0.1``；JSON UTF-8；错误统一为 ``{"error": "中文提示"}``；
-- ``create_server(port=0, data_dir=None) -> (server, port)`` 供桌面启动器与测试复用；
+- 只监听 ``127.0.0.1``；JSON UTF-8；错误统一为 ``{"error": "中文提示", "code": "..."}``；
+- SEC-01：Host 仅接受 loopback（``127.0.0.1`` / ``localhost`` / ``[::1]``，可带端口），否则 403；
+  跨源默认拒绝，仅同源（``Origin == http://<Host>``）或显式白名单
+  （``allowed_origins`` / ``ZHANGFA_ALLOWED_ORIGINS``，精确 origin）放行并回显该 Origin；
+- ``create_server(port=0, data_dir=None, allowed_origins=None) -> (server, port)`` 供桌面启动器与测试复用；
 - 静态资源来自 ``web/dist``（PyInstaller 下来自 ``_MEIPASS/web/dist``）；
-- CORS ``*`` 且处理 OPTIONS 预检，方便 Vite 开发服务器直连本服务。
+- DATA-02：所有状态变更请求必须带 ``If-Match``（当前整数 revision）；成功响应带新 ``revision`` 与 ``ETag``。
 """
 
 from __future__ import annotations
@@ -17,6 +20,8 @@ import json
 import logging
 import mimetypes
 import os
+import re
+import socket
 import sys
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +32,8 @@ from . import APP_NAME, APP_VERSION
 from . import storage as storage_module
 from .storage import (
     NotFoundError,
+    RevisionInvalidError,
+    RevisionRequiredError,
     Storage,
     StorageError,
     ValidationError,
@@ -35,6 +42,13 @@ from .storage import (
 logger = logging.getLogger("zhangfa.server")
 
 MAX_BODY_BYTES = 8 * 1024 * 1024  # 8 MB，远大于一篇文章 + 词库的体量
+
+# SEC-01：Host 只允许 loopback（可带端口）；Origin 白名单只接受精确的 http(s) origin。
+_HOST_RE = re.compile(r"^(127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?$")
+_ALLOWED_ORIGIN_RE = re.compile(r"^https?://[^\s/?#]+$")
+_IF_MATCH_INT_RE = re.compile(r"^[0-9]+$")
+
+_INTERNAL_ERROR_MESSAGE = "服务器内部错误，请稍后重试或查看日志"
 
 _MIME_OVERRIDES = {
     ".html": "text/html; charset=utf-8",
@@ -107,9 +121,62 @@ class MethodNotAllowedError(StorageError):
         self.allowed = tuple(allowed)
 
 
+class SecurityError(StorageError):
+    """SEC-01：Host / Origin 安全校验失败 → 403（无 CORS 头、无副作用）。"""
+
+    status = 403
+    code = "forbidden"
+
+
+class InvalidHostError(SecurityError):
+    """Host 不是允许的 loopback 主机（含 DNS rebinding 域名）→ 403。"""
+
+    code = "invalid_host"
+
+
+class CrossOriginForbiddenError(SecurityError):
+    """请求带有非允许来源的 Origin → 403（任何路由/副作用之前）。"""
+
+    code = "cross_origin_forbidden"
+
+    def __init__(self) -> None:
+        super().__init__("跨源请求被拒绝：仅允许同源或显式配置的开发来源")
+
+
 def _require_method(method: str, allowed: tuple[str, ...]) -> None:
     if method not in allowed:
         raise MethodNotAllowedError(allowed)
+
+
+def _normalize_allowed_origins(value: Any) -> frozenset[str]:
+    """规范化显式跨源白名单：精确 origin（去空白、尾斜杠；scheme/host 小写）；忽略通配与非法项。"""
+    if value is None:
+        return frozenset()
+    if isinstance(value, str):
+        raw_items: list[Any] = value.split(",")
+    else:
+        try:
+            raw_items = list(value)
+        except TypeError:
+            logger.warning("allowed_origins 配置无效（%r），已忽略", value)
+            return frozenset()
+    result: set[str] = set()
+    for item in raw_items:
+        if not isinstance(item, str):
+            continue
+        candidate = item.strip().rstrip("/")
+        if not candidate:
+            continue
+        if "*" in candidate or not _ALLOWED_ORIGIN_RE.match(candidate):
+            logger.warning("忽略无效的 allowed_origins 项：%r（仅支持精确 origin，如 http://127.0.0.1:5173）", item)
+            continue
+        scheme, _, rest = candidate.partition("://")
+        result.add(f"{scheme.lower()}://{rest.lower()}")
+    return frozenset(result)
+
+
+def _env_allowed_origins() -> frozenset[str]:
+    return _normalize_allowed_origins(os.environ.get("ZHANGFA_ALLOWED_ORIGINS", ""))
 
 
 # ---------------------------------------------------------------------------
@@ -152,26 +219,67 @@ class ZhangfaHTTPServer(ThreadingHTTPServer):
     """带 storage / web_dir 的 ThreadingHTTPServer。"""
 
     daemon_threads = True
-    allow_reuse_address = True
+    # DATA-01：禁止地址/端口复用，同端口第二个实例必须 bind 失败（不能两个进程同时监听）。
+    allow_reuse_address = False
+    allow_reuse_port = False
     request_queue_size = 64
 
-    def __init__(self, server_address: tuple[str, int], handler_cls, *, storage: Storage, web_dir: Path):
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        handler_cls,
+        *,
+        storage: Optional[Storage],
+        web_dir: Path,
+        allowed_origins: frozenset[str] = frozenset(),
+    ):
         self.storage = storage
         self.web_dir = web_dir
+        self.allowed_origins = frozenset(allowed_origins)
         super().__init__(server_address, handler_cls)
 
+    def server_bind(self) -> None:
+        # DATA-01：Windows 下显式 SO_EXCLUSIVEADDRUSE（禁止其他 socket 复用同一端口），再 bind。
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            except OSError:
+                logger.warning("无法设置 SO_EXCLUSIVEADDRUSE，回退为系统默认独占行为", exc_info=True)
+        super().server_bind()
 
-def create_server(port: int = 0, data_dir: Optional[Any] = None, web_dir: Optional[Any] = None):
+
+def create_server(
+    port: int = 0,
+    data_dir: Optional[Any] = None,
+    web_dir: Optional[Any] = None,
+    *,
+    allowed_origins: Optional[Any] = None,
+):
     """创建并绑定服务（尚未开始 serve）。
 
     返回 ``(server, port)``；``port=0`` 时由系统选择空闲端口。
-    只绑定 ``127.0.0.1``。
+    只绑定 ``127.0.0.1``；先完成端口绑定再加载数据（同端口冲突时不触碰数据目录）。
+    ``allowed_origins``：显式跨源白名单（精确 origin 列表，或逗号分隔字符串）；默认空。
+    环境变量 ``ZHANGFA_ALLOWED_ORIGINS`` 会与参数合并（两者都允许）；不会默认放行任何来源。
     """
     if isinstance(port, bool) or not isinstance(port, int) or not (0 <= port <= 65535):
         raise ValueError("端口必须是 0–65535 之间的整数")
-    store = Storage(data_dir)
     resolved_web = Path(web_dir).resolve() if web_dir is not None else resolve_web_dir()
-    server = ZhangfaHTTPServer(("127.0.0.1", port), ZhangfaHandler, storage=store, web_dir=resolved_web)
+    origins = _normalize_allowed_origins(allowed_origins) | _env_allowed_origins()
+    # DATA-01：先独占绑定端口，再加载数据 —— 同端口第二个实例直接 bind 失败，且无任何数据副作用。
+    server = ZhangfaHTTPServer(
+        ("127.0.0.1", port),
+        ZhangfaHandler,
+        storage=None,
+        web_dir=resolved_web,
+        allowed_origins=origins,
+    )
+    try:
+        store = Storage(data_dir)
+    except BaseException:
+        server.server_close()
+        raise
+    server.storage = store
     actual_port = int(server.server_address[1])
     logger.info("服务已绑定 127.0.0.1:%d（数据目录：%s）", actual_port, store.data_dir)
     return server, actual_port
@@ -196,11 +304,132 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
     # -- 通用响应头 ----------------------------------------------------------
 
     def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
-        self.send_header("Access-Control-Max-Age", "86400")
+        # SEC-01：只有同源 / 白名单来源才回显确切 Origin；否则不发任何 CORS 头。
+        origin = getattr(self, "_cors_origin", None)
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, If-Match")
+            self.send_header("Access-Control-Max-Age", "86400")
         self.send_header("X-Content-Type-Options", "nosniff")
+
+    # -- SEC-01：Host / Origin 校验 ------------------------------------------
+
+    def _reset_security_state(self) -> None:
+        self._cors_origin: Optional[str] = None
+        self._head_only = False
+        self._body_pending = False
+        self._body_length: Optional[int] = None
+        self._body_chunked = False
+
+    # -- 未读请求体 / keep-alive 安全 ----------------------------------------
+
+    def _sniff_body(self) -> None:
+        """记录本请求是否带请求体。
+
+        HTTP/1.1 keep-alive 下，若在读取请求体之前就发送错误响应（403/405/409/428/400 等），
+        残留的 body 会被下一条请求行误当成请求体（串流）。``_send_bytes`` 会据此排空或关闭连接。
+        """
+        self._body_pending = False
+        self._body_length = None
+        self._body_chunked = False
+        if self.headers.get("Transfer-Encoding"):
+            self._body_chunked = True
+            self._body_pending = True
+            return
+        header = self.headers.get("Content-Length")
+        if header is None:
+            return
+        try:
+            length = int(header.strip())
+        except (TypeError, ValueError):
+            self._body_pending = True  # 长度无法解析：错误响应后直接关连接
+            return
+        if length < 0:
+            self._body_pending = True
+            return
+        if length > 0:
+            self._body_length = length
+            self._body_pending = True
+
+    def _discard_unread_body(self) -> None:
+        """发送响应前排空尚未消费的请求体（仅限 Content-Length 合法且 ≤ 单请求上限）。
+
+        正常路径 ``_read_json_body`` 已消费请求体并清除 ``_body_pending``；这里的排空只服务于
+        提前拒绝（Host/Origin 校验、405、If-Match 缺失/非法/冲突、404 等）。无法安全排空时
+        （分块传输、长度非法、超过 8 MB、读取不完整）则关闭连接，绝不把 body 留给下一条请求。
+        """
+        if not getattr(self, "_body_pending", False):
+            return
+        self._body_pending = False
+        length = getattr(self, "_body_length", None)
+        if (
+            getattr(self, "_body_chunked", False)
+            or length is None
+            or length <= 0
+            or length > MAX_BODY_BYTES
+        ):
+            self.close_connection = True
+            return
+        try:
+            data = self.rfile.read(length)
+        except Exception:  # noqa: BLE001 - 读取失败时关闭连接即可
+            data = b""
+        if len(data) < length:
+            self.close_connection = True
+
+    def _validated_host(self) -> str:
+        """校验 Host：仅 loopback（127.0.0.1 / localhost / [::1]，可带端口），否则 403。"""
+        values = self.headers.get_all("Host") or []
+        if len(values) != 1:
+            raise InvalidHostError("Host 请求头无效：只接受本机地址 127.0.0.1、localhost 或 [::1]")
+        host = (values[0] or "").strip().lower()
+        if not _HOST_RE.match(host):
+            raise InvalidHostError("Host 请求头无效：只接受本机地址 127.0.0.1、localhost 或 [::1]")
+        port_text = _HOST_RE.match(host).group(2)  # type: ignore[union-attr]
+        if port_text is not None and not (1 <= int(port_text) <= 65535):
+            raise InvalidHostError("Host 请求头中的端口无效")
+        return host
+
+    def _origin_header(self) -> Optional[str]:
+        """读取 Origin 头：无 → None；多个 → 非法哨兵（一律拒绝）。"""
+        values = self.headers.get_all("Origin") or []
+        if not values:
+            return None
+        if len(values) > 1:
+            return "\x00invalid"
+        return (values[0] or "").strip()
+
+    def _request_origin(self, host_header: str) -> Optional[str]:
+        """返回应允许并回显的 Origin；None 表示非浏览器调用（无 Origin）。
+
+        非法跨源（空 Origin、多个 Origin、``null``、其他站点）→ CrossOriginForbiddenError(403)。
+        默认拒绝跨源：仅显式白名单，或 ``Origin == http://<Host>``（同源）放行。
+        """
+        origin = self._origin_header()
+        if origin is None:
+            return None
+        if not origin or origin == "\x00invalid":
+            raise CrossOriginForbiddenError()
+        normalized = origin.lower()
+        if normalized in self.server.allowed_origins:
+            return origin
+        # 同源：Origin 必须与 http://<Host> 完全一致（Host 已通过 loopback 校验；仅 http）。
+        if normalized == f"http://{host_header}":
+            return origin
+        raise CrossOriginForbiddenError()
+
+    def _error_payload(self, exc: StorageError) -> dict:
+        """中文错误 JSON：error + 可选稳定 code / 当前 revision。"""
+        payload: dict[str, Any] = {"error": str(exc) or "请求处理失败"}
+        code = getattr(exc, "code", None)
+        if isinstance(code, str) and code:
+            payload["code"] = code
+        revision = getattr(exc, "revision", None)
+        if isinstance(revision, int) and not isinstance(revision, bool):
+            payload["revision"] = revision
+        return payload
 
     def _send_bytes(
         self,
@@ -211,9 +440,13 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
         head: bool = False,
         extra_headers: Optional[dict[str, str]] = None,
     ) -> None:
+        # keep-alive 安全：提前拒绝时先排空未读请求体；无法安全排空则关闭连接并在响应里声明。
+        self._discard_unread_body()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self._send_cors_headers()
         if extra_headers:
             for key, value in extra_headers.items():
@@ -244,10 +477,34 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
     # -- HTTP 方法入口 -------------------------------------------------------
 
     def do_OPTIONS(self) -> None:
-        self.send_response(204)
-        self.send_header("Content-Length", "0")
-        self._send_cors_headers()
-        self.end_headers()
+        # SEC-01：预检同样校验 Host / Origin；非法 Origin → 403（无 CORS 头）；合法 → 204。
+        self._reset_security_state()
+        self._sniff_body()
+        try:
+            host = self._validated_host()
+            origin = self._request_origin(host)
+            if origin is not None:
+                self._cors_origin = origin
+            # keep-alive 安全：合法预检也可能带请求体（如 OPTIONS + Content-Length），
+            # 204 响应前必须排空；无法安全排空时关闭连接并在响应里声明。
+            self._discard_unread_body()
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            self._send_cors_headers()
+            self.end_headers()
+        except StorageError as exc:
+            try:
+                self._send_json(getattr(exc, "status", 500), self._error_payload(exc))
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
+        except Exception:  # noqa: BLE001 - 预检失败不中断服务
+            logger.exception("处理 OPTIONS 请求失败：%s", getattr(self, "path", "?"))
+            try:
+                self._send_json(500, {"error": _INTERNAL_ERROR_MESSAGE, "code": "internal_error"})
+            except Exception:  # noqa: BLE001
+                self.close_connection = True
 
     def do_GET(self) -> None:
         self._dispatch("GET")
@@ -264,11 +521,19 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         self._dispatch("DELETE")
 
+    def do_PATCH(self) -> None:
+        # SEC-01：PATCH 也走统一入口，非法跨源在路由前即 403（同源则由路由返回 405/404）。
+        self._dispatch("PATCH")
+
     # -- 分发 ----------------------------------------------------------------
 
     def _dispatch(self, method: str) -> None:
+        self._reset_security_state()
         self._head_only = method == "HEAD"
+        self._sniff_body()
         try:
+            # SEC-01：Host 校验对所有请求（含静态资源、未知路径）生效；非 loopback → 403。
+            host = self._validated_host()
             parsed = urllib.parse.urlsplit(self.path)
             raw_path = parsed.path or "/"
             try:
@@ -277,10 +542,17 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
                 raise ValidationError("请求路径编码无效") from exc
             if "\x00" in path:
                 raise ValidationError("请求路径无效")
-            if path == "/api" or path.startswith("/api/"):
+            is_api = path == "/api" or path.startswith("/api/")
+            if is_api:
+                # SEC-01：API 请求（含写/删/导出/未知路径）先校验 Origin；
+                # 非法跨源在任何路由/副作用之前直接 403，且不发送任何 CORS 头。
+                origin = self._request_origin(host)
+                if origin is not None:
+                    self._cors_origin = origin
                 route_method = "GET" if method == "HEAD" else method
                 self._handle_api(route_method, path)
             elif method in ("GET", "HEAD"):
+                # 静态资源只按 Host 校验；非允许 Origin 不报错，但绝不回 CORS 头。
                 self._serve_static(path, head=(method == "HEAD"))
             else:
                 self._send_json(
@@ -293,15 +565,15 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
             if isinstance(exc, MethodNotAllowedError):
                 extra = {"Allow": ", ".join(exc.allowed) + ", OPTIONS"}
             try:
-                self._send_json(getattr(exc, "status", 500), {"error": str(exc) or "请求处理失败"}, extra_headers=extra)
+                self._send_json(getattr(exc, "status", 500), self._error_payload(exc), extra_headers=extra)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 self.close_connection = True
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
-        except Exception as exc:  # noqa: BLE001 - 统一 500，不中断服务
+        except Exception:  # noqa: BLE001 - 统一 500；只记日志，不把内部异常文本回给客户端
             logger.exception("处理请求失败：%s %s", method, getattr(self, "path", "?"))
             try:
-                self._send_json(500, {"error": f"服务器内部错误：{exc}"})
+                self._send_json(500, {"error": _INTERNAL_ERROR_MESSAGE, "code": "internal_error"})
             except Exception:  # noqa: BLE001
                 self.close_connection = True
 
@@ -310,6 +582,10 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
     def _read_json_body(self, *, required: bool = True) -> dict:
         header = self.headers.get("Content-Length")
         if header is None:
+            if self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+                self._body_pending = False
+                raise ValidationError("不支持分块传输的请求体，请使用 Content-Length")
             length = 0
         else:
             try:
@@ -326,15 +602,19 @@ class ZhangfaHandler(BaseHTTPRequestHandler):
             raw = self.rfile.read(length)
             if len(raw) < length:
                 self.close_connection = True
+                self._body_pending = False
                 raise ValidationError("请求体不完整，请重试")
+        self._body_pending = False
         if not raw.strip():
             if required:
                 raise ValidationError("请求体不能为空")
             return {}
         try:
             data = json.loads(raw.decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValidationError("请求体不是有效的 JSON") from exc
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            # json.loads 对超长整数抛普通 ValueError（int 位数上限）、深层嵌套抛 RecursionError；
+            # 都属于请求体问题 → 400，不能漏成 500（DATA-05）。
+            raise ValidationError("请求体不是有效的 JSON（可能包含超大整数或嵌套过深）") from exc
         if not isinstance(data, dict):
             raise ValidationError("请求体应为 JSON 对象")
         return data

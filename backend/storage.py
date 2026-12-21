@@ -225,6 +225,55 @@ class NotFoundError(StorageError):
     status = 404
 
 
+class DataDirBusyError(StorageError):
+    """数据目录已被另一个章法实例占用（跨进程锁获取失败）。"""
+
+    status = 409
+    code = "data_dir_in_use"
+
+
+class DataDirLockError(StorageError):
+    """无法创建/锁定数据目录锁文件（权限、只读目录等环境问题）。"""
+
+    status = 500
+    code = "data_dir_lock_failed"
+
+
+class RevisionError(StorageError):
+    """revision 相关的客户端错误基类；``revision`` 为服务端当前值。"""
+
+    code = "revision_error"
+
+    def __init__(self, message: str, *, revision: int = 0):
+        super().__init__(message)
+        self.revision = int(revision)
+
+
+class RevisionRequiredError(RevisionError):
+    """变更请求缺少 If-Match 头 → 428。"""
+
+    status = 428
+    code = "revision_required"
+
+
+class RevisionInvalidError(RevisionError):
+    """If-Match 头格式非法（不是当前 revision 整数）→ 400。"""
+
+    status = 400
+    code = "revision_invalid"
+
+
+class RevisionConflictError(RevisionError):
+    """If-Match 与当前 revision 不一致（期间已有写入）→ 409；不写盘、无副作用。"""
+
+    status = 409
+    code = "revision_conflict"
+
+
+class StateCorruptError(ValueError):
+    """state.json 整体不可恢复（根节点不是对象 / 版本不支持等）；由 _ensure_loaded 备份后重建。"""
+
+
 # ---------------------------------------------------------------------------
 # 基础工具
 # ---------------------------------------------------------------------------
