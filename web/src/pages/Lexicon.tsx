@@ -821,7 +821,7 @@ function LexiconCard({
         </div>
       )}
 
-      {entry.note && (
+      {entry.note && !entry.builtin && (
         <p className="lex-card__note" title={entry.note}>
           {entry.note}
         </p>
@@ -2958,13 +2958,13 @@ export default function Lexicon() {
             }
             htmlFor="lex-form-note"
             error={formErrors.note}
-            hint={`补充语义、用法或出处，展示在卡片底部；最多 ${MAX_NOTE} 个字符。`}
+            hint={`补充语义或用法，展示在自拟词条卡片底部；最多 ${MAX_NOTE} 个字符。`}
           >
             <textarea
               id="lex-form-note"
               className="textarea lex-form__textarea"
               rows={3}
-              placeholder="可选：用法、语感或出处…"
+              placeholder="可选：用法或语感…"
               value={form.note}
               aria-invalid={formErrors.note ? true : undefined}
               onChange={(event) => updateForm({ note: event.target.value })}
