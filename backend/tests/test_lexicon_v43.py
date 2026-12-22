@@ -1,8 +1,9 @@
-"""章法 v4.3 常用叙事词增补段验收测试（最新段）。
+"""章法 v4.3 常用叙事词增补段验收测试（冻结前缀）。
 
 v4.3 继续做“追加”：在 v4.2 冻结的 2,553 条之后按 CATEGORY_ORDER 追加 450 条新词，
 不改任何旧词的 ID / 顺序 / 字段。v4.2 旧段由 ``test_lexicon_v42.py`` 验收；
-本文件独立写死 v4.3 的期望值，不从 seed 反推。
+本文件独立写死 v4.3 的期望值，不从 seed 反推；只验收 3,003 条冻结前缀，
+后续 v4.4 及更高版本由各自测试验收。
 新词覆盖情绪、肢体动作、面部神态、心理活动、外貌服饰、现代场景与意象词汇。
 """
 from __future__ import annotations
@@ -110,15 +111,16 @@ class LexiconV43Tests(unittest.TestCase):
         cls.new = cls.v43[V42_TOTAL:]
 
     def test_version_and_total(self) -> None:
-        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.3.0")
         self.assertEqual(seed.DEFAULT_LEXICON_VERSION,
                          getattr(storage, "DEFAULT_LEXICON_VERSION", None))
-        self.assertEqual(len(self.all_entries), V43_TOTAL)
-        self.assertEqual(self.v43, self.all_entries)
+        self.assertGreaterEqual(tuple(int(part) for part in seed.DEFAULT_LEXICON_VERSION.split(".")),
+                                (4, 3), "词库版本不能低于本测试验收的 4.3.0")
+        self.assertGreaterEqual(len(self.all_entries), V43_TOTAL)
+        self.assertEqual(self.v43, self.all_entries[:V43_TOTAL])
         self.assertEqual(len(self.new), V43_NEW_TOTAL)
         self.assertEqual(dict(Counter(e["category"] for e in self.v43)), V43_COUNTS)
-        self.assertEqual(seed.lexicon_counts(),
-                         {c: V43_COUNTS[c] for c in CATEGORY_ORDER})
+        self.assertTrue(all(seed.lexicon_counts()[category] >= count
+                            for category, count in V43_COUNTS.items()))
 
     def test_frozen_v42_segment_unchanged(self) -> None:
         self.assertEqual(_canonical_sha256(self.frozen), V42_FULL_SHA256,
@@ -157,16 +159,16 @@ class LexiconV43Tests(unittest.TestCase):
             self.assertTrue(all(e["id"].startswith(prefix) for e in bucket))
             nums = [int(e["id"].split("_")[-1]) for e in bucket]
             self.assertEqual(nums, list(range(nums[0], nums[0] + len(bucket))))
-        all_ids = [e["id"] for e in self.all_entries]
+        all_ids = [e["id"] for e in self.v43]
         self.assertEqual(len(all_ids), len(set(all_ids)), "全量 ID 必须唯一")
-        pairs = [(e["category"], e["word"]) for e in self.all_entries]
+        pairs = [(e["category"], e["word"]) for e in self.v43]
         self.assertEqual(len(pairs), len(set(pairs)), "(category, word) 必须唯一")
 
     def test_new_words_have_no_note_and_builtin_flag(self) -> None:
         self.assertEqual(len(self.new), V43_NEW_TOTAL)
         self.assertTrue(all("note" not in e for e in self.new), "新词不带来源备注")
         self.assertTrue(all(e.get("builtin") is True for e in self.new))
-        notes = [e.get("note") for e in self.all_entries if e.get("note")]
+        notes = [e.get("note") for e in self.v43 if e.get("note")]
         self.assertEqual(len(notes), 406, "只保留既有 v4 段的 406 条匿名 note")
 
     def test_speech_acts_and_composite_actions(self) -> None:
@@ -192,11 +194,11 @@ class LexiconV43Tests(unittest.TestCase):
             )
 
     def test_storage_validate_accepts_v43(self) -> None:
-        snapshot = copy.deepcopy(self.all_entries)
-        normalized = storage.validate_lexicon(self.all_entries)
-        self.assertEqual(self.all_entries, snapshot, "validate_lexicon 不应修改入参")
+        snapshot = copy.deepcopy(self.v43)
+        normalized = storage.validate_lexicon(self.v43)
+        self.assertEqual(self.v43, snapshot, "validate_lexicon 不应修改入参")
         self.assertEqual(len(normalized), V43_TOTAL, "validate_lexicon 不应丢弃新增词条")
-        for raw, norm in zip(self.all_entries, normalized):
+        for raw, norm in zip(self.v43, normalized):
             for key, value in raw.items():
                 self.assertEqual(norm.get(key), value,
                                  f"validate_lexicon 改了 {raw['id']} 的 {key}")

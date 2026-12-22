@@ -38,8 +38,8 @@ class FacetCatalogTests(unittest.TestCase):
 
     def test_catalog_covers_all_lexicon_entries_without_changing_ids(self):
         self.assertEqual(self.catalog["schemaVersion"], facets.SCHEMA_VERSION)
-        self.assertEqual(self.catalog["stats"]["entryCount"], 3003)
-        self.assertEqual(len(self.catalog["entries"]), 3003)
+        self.assertEqual(self.catalog["stats"]["entryCount"], 3105)
+        self.assertEqual(len(self.catalog["entries"]), 3105)
         self.assertEqual(set(self.catalog["entries"]), {e["id"] for e in self.lexicon})
         for item in self.catalog["entries"].values():
             self.assertIn(item["word"], self.by_word)

@@ -121,8 +121,9 @@ MAX_CONTEXT_CHARS = 160
 
 # 旧 v1/v2 数据迁移到 v3、v3→v4 项目迁移的映射（见 V3_CONTRACT.md §2.4、V4_CONTRACT.md §2.2）
 # v4：storage 迁移目标版本；与 lexicon_seed.DEFAULT_LEXICON_VERSION 保持一致。
-# 4.1.0 = v4 + ENG-03；4.2.0 = 词库增补 175 条；4.3.0 = 词库增补 450 条。
-DEFAULT_LEXICON_VERSION = "4.3.0"
+# 4.1.0 = v4 + ENG-03；4.2.0 = 词库增补 175 条；4.3.0 = 词库增补 450 条；
+# 4.4.0 = 公开来源启发、人工二次审校的缺词补位 102 条（不直接导入来源标签）。
+DEFAULT_LEXICON_VERSION = "4.4.0"
 LEGACY_LEXICON_VERSIONS = ("1.0.0", "2.0.0")
 LEGACY_CATEGORIES = ("emotion", "action", "modality", "scene")
 LEGACY_SENTIMENT_POLARITY = {
