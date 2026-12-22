@@ -59,7 +59,7 @@ from typing import Any, Iterable, Sequence
 # ---------------------------------------------------------------------------
 
 ENGINE_NAME = "zhangfa-engine"
-ENGINE_VERSION = "4.2.0"
+ENGINE_VERSION = "4.3.0"
 
 ELEMENT_KEYS: tuple[str, ...] = ("dialogue", "narration", "action", "modality", "scene")
 TOGGLE_KEYS: tuple[str, ...] = ("narration", "action", "modality", "scene")
@@ -850,6 +850,10 @@ def normalize_project(project: Any) -> dict:
         "attachAdjective": _as_bool(raw_rules.get("attachAdjective"), bool(DEFAULT_RULES["attachAdjective"])),
         "allowInformal": _as_bool(raw_rules.get("allowInformal"), bool(DEFAULT_RULES["allowInformal"])),
     }
+    raw_analysis = data.get("analysisOptions")
+    if not isinstance(raw_analysis, dict):
+        raw_analysis = {}
+    analysis_options = {"contextAi": _as_bool(raw_analysis.get("contextAi"), False)}
 
     return {
         "title": title,
@@ -863,6 +867,7 @@ def normalize_project(project: Any) -> dict:
         "repetition": _normalize_repetition(data.get("repetition")),
         "polarityRequirement": polarity_requirement,
         "sentenceDiversity": _normalize_sentence_diversity(data.get("sentenceDiversity")),
+        "analysisOptions": analysis_options,
     }
 
 
@@ -3146,6 +3151,8 @@ def _build_sentence_diversity(
 
 def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created_at: str | None = None) -> dict:
     """审校入口：分析项目与词库，返回完整 Report（dict）。"""
+    from backend import facets as facets_module  # noqa: PLC0415 - 延迟导入，避免旧单文件运行方式下的循环依赖
+
     norm = normalize_project(project)
     article = norm["article"]
     if not article or not article.strip():
@@ -4431,6 +4438,12 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
         "markdown": "",
         "meta": {"engine": ENGINE_NAME, "version": ENGINE_VERSION, "methodNote": METHOD_NOTE},
     }
+    # 多维标签是分析层派生结果，与旧七库 / 五级极性 / 评分并行；不修改 marks 或旧口径。
+    report["facets"] = facets_module.build_report_facets(
+        report,
+        lexicon,
+        context_enabled=bool(norm["analysisOptions"].get("contextAi")),
+    )
     report["aiPrompt"] = build_ai_prompt(report, norm)
     report["markdown"] = build_markdown(report)
     return report
@@ -4505,6 +4518,154 @@ def _report_hit_word_chars(report: Any) -> dict[str, int] | None:
         out["total"] = sum(out.values())
         return out
     return None
+
+
+def _prompt_facets_lines(report: dict) -> list[str]:
+    """把 facets 多维标签转成可交给大模型的创作约束（旧报告无 facets 时返回空）。"""
+    data = report.get("facets")
+    if not isinstance(data, dict):
+        return []
+    summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+    dimensions = data.get("dimensions") if isinstance(data.get("dimensions"), list) else []
+    labels: dict[str, dict[str, str]] = {}
+    for dim in dimensions:
+        if not isinstance(dim, dict) or not isinstance(dim.get("key"), str):
+            continue
+        values = dim.get("values") if isinstance(dim.get("values"), (list, tuple)) else []
+        labels[dim["key"]] = {
+            str(v.get("code")): str(v.get("label", v.get("code")))
+            for v in values
+            if isinstance(v, dict) and v.get("code") is not None
+        }
+
+    def _named(key: str, codes: Any) -> str:
+        if not isinstance(codes, list) or not codes:
+            return "—"
+        lookup = labels.get(key, {})
+        return "、".join(lookup.get(str(code), str(code)) for code in codes)
+
+    out: list[str] = ["", "## 五之二、多维标签与创作约束（Facets）"]
+    out.append(
+        "- 说明：每个词同时具备词性、描写对象、客观领域、意象功能、美学基调与数值极性（强正面 +2 / 弱正面 +1 / 中性 0 / 弱负面 −1 / 强负面 −2）。"
+        "这是旧七库 / 五级极性 / 评分之外的分析层，不改变旧结论；短语结构为启发式初筛，需人工复核。"
+    )
+    words = data.get("words") if isinstance(data.get("words"), dict) else {}
+    ranked = sorted(
+        ((str(word), item) for word, item in words.items() if isinstance(item, dict)),
+        key=lambda pair: (-int(pair[1].get("count", 0) or 0), pair[0]),
+    )
+    if ranked:
+        out.append("- 本次命中词的维度画像（按出现次数，最多列 24 个词）：")
+        for word, item in ranked[:24]:
+            facets_for_word = item.get("facets") if isinstance(item.get("facets"), dict) else None
+            if not facets_for_word:
+                out.append(f"  - 「{word}」×{item.get('count', 0)}：词库中无对应词条，未映射多维标签。")
+                continue
+            try:
+                polarity_value = int(facets_for_word.get("polarityValue", 0))
+            except (TypeError, ValueError):
+                polarity_value = 0
+            out.append(
+                f"  - 「{word}」×{item.get('count', 0)}：词性[{_named('pos', facets_for_word.get('pos'))}]；"
+                f"描写对象[{_named('descriptionObjects', facets_for_word.get('descriptionObjects'))}]；"
+                f"客观领域[{_named('domains', facets_for_word.get('domains'))}]；"
+                f"意象功能[{_named('imageryFunctions', facets_for_word.get('imageryFunctions'))}]；"
+                f"美学基调[{_named('aestheticTones', facets_for_word.get('aestheticTones'))}]；"
+                f"极性数值 {polarity_value:+d}（{_named('polarityValue', [str(polarity_value)])}）。"
+            )
+    for key, title in (
+        ("pos", "词性分布"),
+        ("descriptionObjects", "描写对象"),
+        ("domains", "客观领域"),
+        ("imageryFunctions", "意象功能"),
+        ("aestheticTones", "美学基调"),
+    ):
+        rows = summary.get(key) if isinstance(summary.get(key), list) else []
+        rows = [row for row in rows if isinstance(row, dict)]
+        if rows:
+            out.append(
+                f"- {title}："
+                + "、".join(
+                    f"{row.get('label', row.get('code'))} {row.get('count', 0)} 处（{row.get('share', 0)}%）"
+                    for row in rows
+                )
+                + "。"
+            )
+    polarity = summary.get("polarity") if isinstance(summary.get("polarity"), dict) else {}
+    distribution = polarity.get("distribution") if isinstance(polarity.get("distribution"), list) else []
+    if distribution:
+        out.append(
+            "- 数值极性分布："
+            + "、".join(
+                f"{row.get('label', row.get('code'))}({int(row.get('value', 0)):+d}) {row.get('count', 0)} 处"
+                for row in distribution
+                if isinstance(row, dict)
+            )
+            + f"；平均极性 {polarity.get('average', 0)}（标定 {polarity.get('rated', 0)} 处）。"
+        )
+    effective = polarity.get("effective") if isinstance(polarity.get("effective"), dict) else {}
+    if effective and effective.get("contextEnabled"):
+        out.append(
+            f"- 语境后数值极性（仅 facets 视角，旧五级极性/评分不变）：平均 {effective.get('average', 0)}，"
+            f"候选修正计入 {effective.get('adjusted', 0)} 处。"
+        )
+    context = data.get("context") if isinstance(data.get("context"), dict) else {}
+    if context.get("enabled"):
+        items = [item for item in (context.get("items") or []) if isinstance(item, dict)]
+        out.append(
+            f"- 语境修正（AI 语境分析开关=开启；本地规则候选 {context.get('candidateCount', len(items))} 条，"
+            f"计入 facets 语境后极性 {effective.get('adjusted', 0)} 处，不写回旧五级极性/评分；未调用外部模型）："
+            "以下仅为基础极性的候选修正，必须结合上下文复核。"
+        )
+        for item in items[:12]:
+            try:
+                base = int(item.get("baseValue", 0))
+                suggested = int(item.get("suggestedValue", 0))
+            except (TypeError, ValueError):
+                base, suggested = 0, 0
+            out.append(
+                f"  - 第 {int(item.get('paragraphIndex', 0)) + 1} 段「{item.get('word', '')}」：基础 {base:+d} → 候选 {suggested:+d}"
+                f"（{item.get('direction', '')}；依据：{item.get('basis', '')}；置信度 {item.get('confidence', 0)}）；语境：「{item.get('clause', '')}」。"
+            )
+        if len(items) > 12:
+            out.append(f"  - 另有 {len(items) - 12} 条语境候选，见报告 facets.context。")
+    else:
+        out.append("- 语境修正（AI 语境分析开关=关闭）：仅使用词库基础极性，不要自行假定语境改判。")
+    phrases = data.get("phrases") if isinstance(data.get("phrases"), dict) else {}
+    counts = [row for row in (phrases.get("counts") or []) if isinstance(row, dict)] if isinstance(phrases.get("counts"), list) else []
+    phrase_items = [item for item in (phrases.get("items") or []) if isinstance(item, dict)]
+    if phrase_items:
+        out.append(
+            f"- 短语结构候选（启发式，共 {phrases.get('total', len(phrase_items))} 处，需人工复核，不参与评分）："
+            + "、".join(f"{row.get('label', row.get('code'))} {row.get('count', 0)} 处" for row in counts)
+            + "。示例："
+            + "；".join(
+                f"第 {int(item.get('paragraphIndex', 0)) + 1} 段「{item.get('text', '')}」({item.get('label', '')})"
+                for item in phrase_items[:8]
+            )
+            + "。"
+        )
+        modifier_count = sum(int(row.get("count", 0) or 0) for row in counts if row.get("code") == "modifier_head")
+        if modifier_count:
+            out.append(
+                f"- 下划线/句法约束：旧界面的「实线」表示正面极性，并非「偏正短语」；若本轮改写明确要求偏正结构，可参考以上 {modifier_count} 处偏正短语候选，"
+                "但不要把所有实线词或普通名词强行改成偏正短语，也不要新增原文没有的信息。"
+            )
+    speech_counts: dict[str, int] = {}
+    for line in report.get("dialogueLines") or []:
+        if isinstance(line, dict):
+            act = str(line.get("speechAct", "肯定"))
+            speech_counts[act] = speech_counts.get(act, 0) + 1
+    if speech_counts:
+        out.append(
+            "- 对话语气约束（由逐句言语行为统计而来，仅作改写参考，不得擅自改变情节/人物立场）："
+            + "、".join(f"{act} {count} 句" for act, count in speech_counts.items())
+            + "。若作者明确要求某类语气句数量，应以此计数为基线保留或调整，不得把陈述句一律改成感叹句。"
+        )
+    out.append(
+        "- 多维标签用途：归纳题材领域与美学基调、核对意象功能与数值极性是否服务于章节氛围；不得把标签当作新增情节、设定或人物关系的依据。"
+    )
+    return out
 
 
 def build_ai_prompt(report: Any, project: Any = None) -> str:
@@ -4944,6 +5105,7 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
         )
         more = f"…等 {len(words)} 个词" if len(words) > 20 else ""
         out.append(f"- {tag.get('label', tag.get('category'))}（{tag.get('hits', 0)} 处）：{listing}{more}")
+    out.extend(_prompt_facets_lines(r))
     out.append("")
     out.append("## 六、原文")
     out.append(article if article else "（空）")
@@ -4957,7 +5119,206 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
     out.append("6. 对照「句式多样性」违规窗口，指出重复的句式结构，并给出保持情节不变、交替句式的改写建议。")
     out.append("7. 用 Markdown 返回：① 逐条复核结论；② 修改对照表；③ 修改后的对白归属自检；④ 角色 / 场景倾向与句式多样性核对表；⑤ 仍需作者确认的事项。")
     out.append("8. 不要重写全文；不要虚构原文未提供的信息。")
+    if isinstance(r.get("facets"), dict):
+        out.append("9. 若问题涉及氛围、题材或意象，结合「五之二、多维标签与创作约束」说明相关词的领域、意象功能、美学基调与数值极性如何影响判断；不要改变旧七库类别或旧评分。")
+        out.append("10. 若「AI 语境分析」开启，逐条复核语境修正候选的改判依据（只是本地规则候选）；若关闭，只按词库基础极性判断，不得臆测未给出的语境。")
+        out.append("11. 「短语结构」是启发式候选、需人工复核；「实线」旧义表示正面极性而非偏正短语；对话语气计数只作约束参考，不得为凑数量牺牲原意。")
     return "\n".join(out)
+
+
+def _markdown_facets_lines(report: dict) -> list[str]:
+    """把 facets 写成 Markdown 的第十七节；旧报告没有 facets 时返回空。"""
+    data = report.get("facets")
+    if not isinstance(data, dict):
+        return []
+    summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+    dimensions = data.get("dimensions") if isinstance(data.get("dimensions"), list) else []
+    labels: dict[str, dict[str, str]] = {}
+    dim_rows: list[tuple[str, str]] = []
+    for dim in dimensions:
+        if not isinstance(dim, dict) or not isinstance(dim.get("key"), str):
+            continue
+        values = dim.get("values") if isinstance(dim.get("values"), (list, tuple)) else ()
+        labels[dim["key"]] = {
+            str(v.get("code")): str(v.get("label", v.get("code")))
+            for v in values
+            if isinstance(v, dict) and v.get("code") is not None
+        }
+        dim_rows.append(
+            (
+                str(dim.get("label", dim["key"])),
+                "、".join(str(v.get("label", v.get("code"))) for v in values if isinstance(v, dict)),
+            )
+        )
+
+    def _named(key: str, codes: Any) -> str:
+        if not isinstance(codes, list) or not codes:
+            return "—"
+        lookup = labels.get(key, {})
+        return "、".join(lookup.get(str(code), str(code)) for code in codes)
+
+    lines: list[str] = ["## 十七、多维标签与创作约束（Facets）", ""]
+    note = data.get("note")
+    lines.append(
+        "> 多维标签为分析层派生结果：同一词可同时具备词性、描写对象、客观领域、意象功能、美学基调与数值极性；"
+        "与旧七库 / 五级极性 / 评分并行，不改变旧口径。语境修正与短语结构均为启发式候选，需人工复核。"
+    )
+    lines.append("")
+    if dim_rows:
+        lines.append("### 维度定义")
+        lines.append("")
+        lines.append("| 维度 | 取值 |")
+        lines.append("| --- | --- |")
+        for label, values in dim_rows:
+            lines.append(f"| {_md_cell(label)} | {_md_cell(values)} |")
+        lines.append("")
+
+    words = data.get("words") if isinstance(data.get("words"), dict) else {}
+    ranked = sorted(
+        ((str(word), item) for word, item in words.items() if isinstance(item, dict)),
+        key=lambda pair: (-int(pair[1].get("count", 0) or 0), pair[0]),
+    )
+    lines.append("### 本次命中词的多维画像（按出现次数前 20）")
+    lines.append("")
+    if ranked:
+        lines.append("| 词 | 次数 | 词性 | 描写对象 | 客观领域 | 意象功能 | 美学基调 | 数值极性 |")
+        lines.append("| --- | ---: | --- | --- | --- | --- | --- | --- |")
+        for word, item in ranked[:20]:
+            fs = item.get("facets") if isinstance(item.get("facets"), dict) else None
+            if not fs:
+                lines.append(f"| {_md_cell(word)} | {item.get('count', 0)} | — | — | — | — | — | 未映射 |")
+                continue
+            try:
+                value = int(fs.get("polarityValue", 0))
+            except (TypeError, ValueError):
+                value = 0
+            value_label = _named("polarityValue", [str(value)])
+            lines.append(
+                f"| {_md_cell(word)} | {item.get('count', 0)} | {_md_cell(_named('pos', fs.get('pos')))} | "
+                f"{_md_cell(_named('descriptionObjects', fs.get('descriptionObjects')))} | "
+                f"{_md_cell(_named('domains', fs.get('domains')))} | {_md_cell(_named('imageryFunctions', fs.get('imageryFunctions')))} | "
+                f"{_md_cell(_named('aestheticTones', fs.get('aestheticTones')))} | {value:+d}（{_md_cell(value_label)}） |"
+            )
+        lines.append("")
+        if len(ranked) > 20:
+            lines.append(f"（另有 {len(ranked) - 20} 个命中词未列出，完整画像见 JSON 报告 `facets.words`。）")
+            lines.append("")
+    else:
+        lines.append("（无命中词）")
+        lines.append("")
+
+    lines.append("### 维度聚合")
+    lines.append("")
+    for key, title in (
+        ("pos", "词性分布"),
+        ("descriptionObjects", "描写对象"),
+        ("domains", "客观领域"),
+        ("imageryFunctions", "意象功能"),
+        ("aestheticTones", "美学基调"),
+    ):
+        rows = [row for row in (summary.get(key) or []) if isinstance(row, dict)] if isinstance(summary.get(key), list) else []
+        if rows:
+            lines.append(
+                f"- {title}："
+                + "、".join(
+                    f"{row.get('label', row.get('code'))} {row.get('count', 0)} 处（{row.get('share', 0)}%）" for row in rows
+                )
+            )
+    polarity = summary.get("polarity") if isinstance(summary.get("polarity"), dict) else {}
+    pol_rows = [row for row in (polarity.get("distribution") or []) if isinstance(row, dict)]
+    if pol_rows:
+        lines.append(
+            "- 数值极性："
+            + "、".join(
+                f"{row.get('label', row.get('code'))}({int(row.get('value', 0)):+d}) {row.get('count', 0)} 处" for row in pol_rows
+            )
+            + f"；平均极性 {polarity.get('average', 0)}（标定 {polarity.get('rated', 0)} 处）"
+        )
+    effective = polarity.get("effective") if isinstance(polarity.get("effective"), dict) else {}
+    if effective and effective.get("contextEnabled"):
+        lines.append(
+            f"- 语境后数值极性（仅 facets 视角，旧五级极性/评分不变）：平均 {effective.get('average', 0)}，"
+            f"候选修正计入 {effective.get('adjusted', 0)} 处。"
+        )
+    lines.append("")
+
+    context = data.get("context") if isinstance(data.get("context"), dict) else {}
+    lines.append("### 语境修正候选")
+    lines.append("")
+    if context.get("enabled"):
+        lines.append(
+            f"AI 语境分析开关已开启：本地规则候选 {context.get('candidateCount', 0)} 条，"
+            f"计入 facets 语境后极性 {effective.get('adjusted', 0)} 处，不写回旧五级极性/评分。"
+            "未调用外部大模型、未联网；以下仅为基础极性的候选修正，必须人工复核。"
+        )
+        lines.append("")
+        items = [item for item in (context.get("items") or []) if isinstance(item, dict)]
+        if items:
+            lines.append("| 位置 | 词 | 基础 → 候选 | 依据 | 语境 |")
+            lines.append("| --- | --- | --- | --- | --- |")
+            for item in items[:20]:
+                try:
+                    base = int(item.get("baseValue", 0))
+                    suggested = int(item.get("suggestedValue", 0))
+                except (TypeError, ValueError):
+                    base, suggested = 0, 0
+                lines.append(
+                    f"| 第 {int(item.get('paragraphIndex', 0)) + 1} 段 | {_md_cell(item.get('word', ''))} | "
+                    f"{base:+d} → {suggested:+d}（{_md_cell(item.get('suggestedLabel', ''))}） | {_md_cell(item.get('basis', ''))} | "
+                    f"{_md_cell(item.get('clause', ''))} |"
+                )
+            lines.append("")
+    else:
+        lines.append("AI 语境分析开关未开启：仅使用词库基础极性，不生成语境改判候选。")
+        lines.append("")
+
+    phrases = data.get("phrases") if isinstance(data.get("phrases"), dict) else {}
+    phrase_items = [item for item in (phrases.get("items") or []) if isinstance(item, dict)]
+    lines.append("### 短语结构候选（启发式）")
+    lines.append("")
+    if phrase_items:
+        counts = [row for row in (phrases.get("counts") or []) if isinstance(row, dict)]
+        lines.append(
+            f"共 {phrases.get('total', len(phrase_items))} 处（"
+            + "、".join(f"{row.get('label', row.get('code'))} {row.get('count', 0)} 处" for row in counts)
+            + "）。这是启发式初筛，不是句法分析器结果；边界与切分需人工复核，不参与评分。"
+        )
+        lines.append("")
+        lines.append("| 段 | 短语 | 类型 | 置信度 | 规则 |")
+        lines.append("| ---: | --- | --- | ---: | --- |")
+        for item in phrase_items[:20]:
+            lines.append(
+                f"| {int(item.get('paragraphIndex', 0)) + 1} | {_md_cell(item.get('text', ''))} | {_md_cell(item.get('label', ''))} | "
+                f"{item.get('confidence', 0)} | {_md_cell(item.get('rule', ''))} |"
+            )
+        lines.append("")
+        if len(phrase_items) > 20:
+            lines.append(f"（另有 {len(phrase_items) - 20} 处未列出，完整列表见 JSON 报告 `facets.phrases`。）")
+            lines.append("")
+    else:
+        lines.append("未检出可初筛的短语结构。")
+        lines.append("")
+
+    lines.append("### 创作约束提示")
+    lines.append("")
+    lines.append("- 旧界面的「实线」表示正面极性，不是「偏正短语」；偏正短语候选只作句法参考，不替代人工判断。")
+    speech_counts: dict[str, int] = {}
+    for line in report.get("dialogueLines") or []:
+        if isinstance(line, dict):
+            act = str(line.get("speechAct", "肯定"))
+            speech_counts[act] = speech_counts.get(act, 0) + 1
+    if speech_counts:
+        lines.append(
+            "- 逐句对话语气（言语行为）计数："
+            + "、".join(f"{act} {count} 句" for act, count in speech_counts.items())
+            + "；可作改写时的约束参考，不得为凑数量改变立场或情节。"
+        )
+    lines.append("- 多维标签仅用于辅助判断题材领域、意象功能与氛围；不得据此虚构原文没有的情节、设定或人物关系。")
+    if isinstance(note, str) and note:
+        lines.append("")
+        lines.append(f"> {note}")
+    lines.append("")
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -5640,6 +6001,7 @@ def build_markdown(report: Any) -> str:
     lines.append("")
     lines.append(str(meta.get("methodNote") or METHOD_NOTE))
     lines.append("")
+    lines.extend(_markdown_facets_lines(report))
     lines.append("---")
     lines.append("")
     lines.append("*本报告由「章法 · 叙事要素审校台」自动生成，评分为写作辅助参考，最终判断以作者与编辑的审读为准。*")

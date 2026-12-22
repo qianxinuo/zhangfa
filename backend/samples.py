@@ -123,6 +123,7 @@ def build_demo_project() -> dict:
         "polarityRequirement": copy.deepcopy(SAMPLE_POLARITY_REQUIREMENT),
         "repetition": copy.deepcopy(SAMPLE_REPETITION),
         "sentenceDiversity": copy.deepcopy(SAMPLE_SENTENCE_DIVERSITY),
+        "analysisOptions": {"contextAi": False},
     }
 
 
