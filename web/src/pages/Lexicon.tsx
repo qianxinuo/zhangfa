@@ -57,6 +57,13 @@ import {
 import type { EntryCategory, LexiconEntry, Polarity, SpeechAct, WordClass } from '../lib/types';
 import { Badge, Button, ConfirmDialog, ContextMenu, EmptyState, FormField, IconButton, Modal, type ContextMenuItem } from '../components/ui';
 import { cn, uid } from '../lib/utils';
+import {
+  FACET_FILTER_KEYS,
+  FacetFilterPanel,
+  facetSelectionKey,
+  matchesFacets,
+  type FacetFilterState,
+} from './LexiconFacets';
 import './lexicon.css';
 
 /* ------------------------------------------------------------------ */
@@ -835,12 +842,13 @@ function LexiconCard({
 /* ------------------------------------------------------------------ */
 
 export default function Lexicon() {
-  const { lexicon, commitLexicon, resetLexicon, toast } = useApp();
+  const { lexicon, facetCatalog, commitLexicon, resetLexicon, toast } = useApp();
 
   /* navigation & view */
   const [selection, setSelection] = useState<Selection>({ type: 'all' });
   const [query, setQuery] = useState('');
   const [polarityFilter, setPolarityFilter] = useState<PolarityFilter>('all');
+  const [facetSelection, setFacetSelection] = useState<FacetFilterState>({});
   const [sort, setSort] = useState<SortKey>('default');
   const [groupBy, setGroupBy] = useState<GroupBy>('polarity');
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
@@ -974,7 +982,12 @@ export default function Lexicon() {
   /* ---------------------------------------------------------------- */
 
   const scoped = useMemo(() => viewLexicon.filter((entry) => matchesSelection(entry, selection)), [viewLexicon, selection]);
-  const queryMatched = useMemo(() => scoped.filter((entry) => matchesQuery(entry, query)), [scoped, query]);
+  const facetFilterSignature = facetSelectionKey(facetSelection);
+  const hasFacetFilter = FACET_FILTER_KEYS.some((key) => (facetSelection[key]?.length ?? 0) > 0);
+  const queryMatched = useMemo(
+    () => scoped.filter((entry) => matchesFacets(entry, facetSelection, facetCatalog)).filter((entry) => matchesQuery(entry, query)),
+    [scoped, facetSelection, facetCatalog, query],
+  );
   const ordered = useMemo(
     () => sortEntries(queryMatched.filter((entry) => matchesPolarity(entry, polarityFilter)), sort),
     [queryMatched, polarityFilter, sort],
@@ -1063,13 +1076,16 @@ export default function Lexicon() {
     return counts;
   }, [queryMatched]);
 
-  const isFiltered = polarityFilter !== 'all' || query.trim() !== '';
+  const isFiltered = polarityFilter !== 'all' || query.trim() !== '' || hasFacetFilter;
   const canCollapseGroups = !!groups && groups.some((group) => !collapsedGroups.has(group.key));
   const canExpandGroups = !!groups && groups.some((group) => collapsedGroups.has(group.key));
   const selectionKey = selectionKeyOf(selection);
 
   const passesView = (entry: LexiconEntry): boolean =>
-    matchesSelection(entry, selection) && matchesQuery(entry, query) && matchesPolarity(entry, polarityFilter);
+    matchesSelection(entry, selection) &&
+    matchesQuery(entry, query) &&
+    matchesPolarity(entry, polarityFilter) &&
+    matchesFacets(entry, facetSelection, facetCatalog);
 
   const ensureGroupOpen = (entry: LexiconEntry) => {
     const key = groupKeyFor(entry, effectiveGroupBy);
@@ -1084,13 +1100,13 @@ export default function Lexicon() {
 
   useEffect(() => {
     setCollapsedGroups(new Set());
-  }, [selectionKey, effectiveGroupBy, query, polarityFilter]);
+  }, [selectionKey, effectiveGroupBy, query, polarityFilter, facetFilterSignature]);
 
   /* 视图、搜索、筛选、排序变化后，分批预算回到首屏值（与折叠状态一起「回顶」） */
   useEffect(() => {
     setGroupLimits({});
     setFlatLimit(FLAT_INITIAL_LIMIT);
-  }, [selectionKey, effectiveGroupBy, query, polarityFilter, sort]);
+  }, [selectionKey, effectiveGroupBy, query, polarityFilter, facetFilterSignature, sort]);
 
   /* 新增 / 编辑 / 撤销后 flash 的词条必须真的可见：若被截断在首批之外，把所在分组
      或平铺列表扩到能包容它。展开分组由各操作自己的 ensureGroupOpen 负责。 */
@@ -1487,6 +1503,8 @@ export default function Lexicon() {
       if (query.trim() !== '' && !matchesQuery(saved, query)) setQuery('');
       ensureGroupOpen(saved);
     }
+    // 新词的 facet 派生要等目录刷新后才确定；先清掉多维筛选，避免刚添加的词被旧目录挡住。
+    setFacetSelection({});
     flashCard(saved.id, true);
   };
 
@@ -1675,6 +1693,7 @@ export default function Lexicon() {
     setSelection({ type: 'all' });
     setQuery('');
     setPolarityFilter('all');
+    setFacetSelection({});
     setSort('default');
     setGroupBy('polarity');
     setCollapsedGroups(new Set());
@@ -1903,6 +1922,7 @@ export default function Lexicon() {
   const clearSearchAndFilters = () => {
     setQuery('');
     setPolarityFilter('all');
+    setFacetSelection({});
   };
 
   const renderCard = (entry: LexiconEntry) => (
@@ -1976,8 +1996,12 @@ export default function Lexicon() {
         title="没有找到符合条件的词条"
         description={
           query.trim()
-            ? `没有符合「${query.trim()}」${polarityFilter !== 'all' ? '与当前极性' : ''}的词条；换一个关键词，或清除搜索与筛选。`
-            : '当前极性筛选下没有词条；清除筛选即可看到全部。'
+            ? `没有符合「${query.trim()}」${polarityFilter !== 'all' ? '与当前极性' : ''}${hasFacetFilter ? '与多维标签' : ''}的词条；换一个关键词，或清除搜索与筛选。`
+            : hasFacetFilter && polarityFilter !== 'all'
+              ? '当前极性与多维标签筛选下没有词条；清除筛选即可看到全部。'
+              : hasFacetFilter
+                ? '当前多维标签筛选下没有词条；换一组标签，或清除筛选。'
+                : '当前极性筛选下没有词条；清除筛选即可看到全部。'
         }
         action={
           <div className="lex-empty-actions">
@@ -2202,6 +2226,14 @@ export default function Lexicon() {
           藏
         </span>
       </section>
+
+      <FacetFilterPanel
+        catalog={facetCatalog}
+        filters={facetSelection}
+        ordered={ordered}
+        resultCount={ordered.length}
+        onChange={setFacetSelection}
+      />
 
       <div className="lex-layout">
         <aside className="lex-tree card" aria-label="词库目录">
@@ -2636,7 +2668,7 @@ export default function Lexicon() {
         subtitle={
           formTarget?.mode === 'edit'
             ? '修改保存后立即生效，并写入本地词库。'
-            : '新词条立即保存；若不在当前筛选内，会自动切到对应分类、清空搜索与极性筛选。'
+            : '新词条立即保存；若不在当前筛选内，会自动切到对应分类、清空搜索、极性与多维筛选。'
         }
         icon={formTarget?.mode === 'edit' ? <Pencil size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
         footer={
