@@ -38,8 +38,8 @@ class FacetCatalogTests(unittest.TestCase):
 
     def test_catalog_covers_all_lexicon_entries_without_changing_ids(self):
         self.assertEqual(self.catalog["schemaVersion"], facets.SCHEMA_VERSION)
-        self.assertEqual(self.catalog["stats"]["entryCount"], 2553)
-        self.assertEqual(len(self.catalog["entries"]), 2553)
+        self.assertEqual(self.catalog["stats"]["entryCount"], 3003)
+        self.assertEqual(len(self.catalog["entries"]), 3003)
         self.assertEqual(set(self.catalog["entries"]), {e["id"] for e in self.lexicon})
         for item in self.catalog["entries"].values():
             self.assertIn(item["word"], self.by_word)
@@ -100,8 +100,33 @@ class FacetCatalogTests(unittest.TestCase):
 
     def test_missing_cross_industry_words_are_not_silently_invented(self):
         # 当前冻结词库没有这些词；多维层只解释已有词条，不靠臆造补词。
-        for word in ("电焊", "石桌", "革命", "手术", "齿轮", "炼狱"):
+        for word in ("电焊", "革命", "手术", "齿轮", "基因", "蒸汽机"):
             self.assertNotIn(word, self.by_word)
+
+    def test_v43_words_also_carry_multi_dimension_profiles(self):
+        # v4.3 新增词不另建一套标签体系：沿用同一套 facet 规则，自动落成多维画像。
+        angry = self.by_word["暴跳如雷"]
+        self.assertEqual(angry["descriptionObjects"], ["emotion"])
+        self.assertEqual(angry["domains"], ["mind"])
+        self.assertIn("emotion_state", angry["domainSubdomains"])
+        self.assertEqual(angry["polarityValue"], -2)
+        self.assertEqual(angry["polarityBasis"], "tag")
+        self.assertIn("dark", angry["aestheticTones"])
+
+        delighted = self.by_word["乐不可支"]
+        self.assertEqual(delighted["polarityValue"], 2)
+        self.assertIn("warm", delighted["aestheticTones"])
+
+        ghost = self.by_word["恶鬼"]
+        self.assertEqual(ghost["descriptionObjects"], ["imagery"])
+        self.assertIn("religion", ghost["domains"])
+        self.assertIn("atmosphere", ghost["imageryFunctions"])
+        self.assertIn("dark", ghost["aestheticTones"])
+
+        hair = self.by_word["长发"]
+        self.assertEqual(hair["descriptionObjects"], ["appearance"])
+        self.assertEqual(hair["polarityValue"], 0)
+        self.assertEqual(hair["polarityBasis"], "lexicon")
 
     def test_no_source_metadata_or_note_is_added_to_catalog(self):
         serialized = repr(self.catalog)
@@ -176,19 +201,23 @@ class FacetReportTests(unittest.TestCase):
         proj_on["analysisOptions"] = {"contextAi": True}
         report_on = engine.analyze(proj_on, self.lexicon)
         ctx = report_on["facets"]["context"]
-        self.assertEqual(ctx["candidateCount"], 1)
-        item = ctx["items"][0]
-        self.assertEqual((item["word"], item["baseValue"], item["suggestedValue"]), ("绝望", -2, -1))
-        self.assertEqual(item["positiveCues"], ["笑", "笑"])
+        # 4.3.0 新增「笑了笑」后，同一句里两个带极性词各修正一步：
+        # 绝望 −2→−1、笑了笑 +1→0；两者的平均仍为 −0.5。
+        self.assertEqual(ctx["candidateCount"], 2)
+        items = {(item["word"], item["baseValue"], item["suggestedValue"]): item
+                 for item in ctx["items"]}
+        self.assertEqual(set(items), {("绝望", -2, -1), ("笑了笑", 1, 0)})
+        self.assertEqual(items[("绝望", -2, -1)]["positiveCues"], ["笑", "笑"])
+        self.assertEqual(items[("笑了笑", 1, 0)]["negativeCues"], ["绝望"])
         pol = report_on["facets"]["summary"]["polarity"]
-        self.assertEqual(pol["average"], -2.0)
-        self.assertEqual(pol["effective"]["average"], -1.0)
-        self.assertEqual(pol["effective"]["adjusted"], 1)
+        self.assertEqual(pol["average"], -0.5)
+        self.assertEqual(pol["effective"]["average"], -0.5)
+        self.assertEqual(pol["effective"]["adjusted"], 2)
         # 旧字段与评分保持基础极性口径；关闭时没有候选。
         self.assertEqual(report_on["score"], report_off["score"])
         self.assertEqual(report_on["stats"], report_off["stats"])
         self.assertEqual(report_off["facets"]["context"]["candidateCount"], 0)
-        self.assertEqual(report_off["facets"]["summary"]["polarity"]["effective"]["average"], -2.0)
+        self.assertEqual(report_off["facets"]["summary"]["polarity"]["effective"]["average"], -0.5)
 
     def test_context_ignores_negated_and_simile_cues(self):
         proj = samples.default_project()

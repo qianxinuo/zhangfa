@@ -12,7 +12,8 @@ v4（V4_CONTRACT.md §2.3）在 v3 之上只追加：总量 2404；**v4.1（ENG-
 代词/介词类虚词——旧 1972 段原位替换 36 条场景词（20 代词 + 16 介词），v4 段删除 26 条
 （12 代词 + 14 泛方位），总量 2378（旧 1972 段 + v4/v4.1 段 406 条）。**v4.2** 再追加 175 条
 常用叙事词与短语，总量 2553；v4.1 段按原 2378 条冻结，新增段由
-``test_lexicon_v42.py`` 单独验收。DEFAULT_LEXICON_VERSION="4.2.0"；本文件继续守住旧 969 词、
+``test_lexicon_v42.py`` 单独验收。本文件冻结 v4.2 前缀（2553 条）验收；当前
+DEFAULT_LEXICON_VERSION 由更新的词库测试钉住。本文件继续守住旧 969 词、
 旧 1972 条排序与全部 v3 下限，
 v4 新词专属断言（语料出处 / note / 新 tag / 新 polysemy 标记等）见 test_lexicon_v4.py。
 确定性排序只对旧 1972 条成立（v4.1 的 36 条原位替换除外，见 SCENE_CLEANUP_REPLACEMENTS），
@@ -260,7 +261,8 @@ class _SeedCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.entries = seed.build_lexicon()
+        cls.all_entries = seed.build_lexicon()
+        cls.entries = cls.all_entries[:ALL_TOTAL]
         cls.by_cat = {
             cat: [e for e in cls.entries if e["category"] == cat] for cat in CATEGORY_ORDER
         }
@@ -278,7 +280,10 @@ class _SeedCase(unittest.TestCase):
 
 class TestV3Metadata(_SeedCase):
     def test_version_and_public_constants(self) -> None:
-        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.2.0")
+        self.assertEqual(seed.DEFAULT_LEXICON_VERSION,
+                         getattr(storage, "DEFAULT_LEXICON_VERSION", None))
+        self.assertGreaterEqual(tuple(int(part) for part in seed.DEFAULT_LEXICON_VERSION.split(".")),
+                                (4, 2), "词库版本不能低于本文件验收的 4.2.0")
         self.assertEqual(tuple(seed.CATEGORY_ORDER), CATEGORY_ORDER)
         self.assertEqual(seed.CATEGORY_LABELS, CATEGORY_LABELS)
         self.assertEqual(tuple(seed.POLARITIES), POLARITIES)
@@ -297,9 +302,9 @@ class TestV3Metadata(_SeedCase):
         counts = seed.lexicon_counts()
         self.assertEqual(tuple(counts.keys()), CATEGORY_ORDER)
         self.assertEqual(set(counts), set(CATEGORY_LABELS))
-        self.assertEqual(dict(Counter(e["category"] for e in self.entries)), counts)
+        self.assertEqual(dict(Counter(e["category"] for e in self.all_entries)), counts)
         for cat in CATEGORY_ORDER:
-            self.assertEqual(counts[cat], len(self.by_cat[cat]))
+            self.assertGreaterEqual(counts[cat], len(self.by_cat[cat]))
             self.assertGreaterEqual(
                 counts[cat], CATEGORY_MINIMUMS[cat], f"{cat} 词条数低于下限"
             )
@@ -590,22 +595,25 @@ class TestV3BuildDeterminismAndStorage(_SeedCase):
         first = seed.build_lexicon()
         second = seed.build_lexicon()
         self.assertEqual(first, second, "两次 build_lexicon 结果必须一致")
-        self.assertEqual(first, self.entries)
-        baseline = copy.deepcopy(self.entries)
+        self.assertEqual(first, self.all_entries)
+        baseline = copy.deepcopy(self.all_entries)
         second[0]["word"] = "被篡改"
         second[-1]["polarity"] = "strong_positive"
         second.pop()
         second.append({"word": "额外"})
         self.assertEqual(seed.build_lexicon(), baseline, "修改返回值不得污染下一次构建")
-        self.assertEqual(seed.lexicon_counts(), {c: len(self.by_cat[c]) for c in CATEGORY_ORDER})
+        self.assertEqual(
+            seed.lexicon_counts(),
+            dict(Counter(e["category"] for e in self.all_entries)),
+        )
         self.assertIsNot(first[0], seed.build_lexicon()[0], "每次应返回新的 dict 对象")
 
     def test_storage_validate_lexicon_accepts_seed(self) -> None:
-        snapshot = copy.deepcopy(self.entries)
-        normalized = storage.validate_lexicon(self.entries)
-        self.assertEqual(self.entries, snapshot, "validate_lexicon 不应修改入参")
-        self.assertEqual(len(normalized), len(self.entries), "validate_lexicon 不应丢弃内置词条")
-        for raw, norm in zip(self.entries, normalized):
+        snapshot = copy.deepcopy(self.all_entries)
+        normalized = storage.validate_lexicon(self.all_entries)
+        self.assertEqual(self.all_entries, snapshot, "validate_lexicon 不应修改入参")
+        self.assertEqual(len(normalized), len(self.all_entries), "validate_lexicon 不应丢弃内置词条")
+        for raw, norm in zip(self.all_entries, normalized):
             for key, value in raw.items():
                 self.assertEqual(
                     norm.get(key), value,
@@ -614,7 +622,6 @@ class TestV3BuildDeterminismAndStorage(_SeedCase):
             self.assertEqual(norm["category"], raw["category"])
             self.assertEqual(norm["word"], raw["word"])
         self.assertEqual(dict(Counter(e["category"] for e in normalized)), dict(seed.lexicon_counts()))
-        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", "3.0.0"), "4.2.0")
         self.assertEqual(storage.DEFAULT_LEXICON_VERSION, seed.DEFAULT_LEXICON_VERSION)
 
 

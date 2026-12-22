@@ -174,11 +174,11 @@ class StatsConsistencyMixin:
 
 
 class VersionAndSceneLexiconTests(StatsConsistencyMixin, unittest.TestCase):
-    """ENG-03 + 版本：引擎 4.3.0 / 词库 4.2.0、场景库清退、demo 场景误报消失。"""
+    """ENG-03 + 版本：引擎 4.3.0 / 词库 4.3.0、场景库清退、demo 场景误报消失。"""
 
     def test_engine_and_lexicon_versions_bumped(self):
         self.assertEqual(engine.ENGINE_VERSION, "4.3.0")
-        self.assertEqual(lexicon_seed.DEFAULT_LEXICON_VERSION, "4.2.0")
+        self.assertEqual(lexicon_seed.DEFAULT_LEXICON_VERSION, "4.3.0")
         demo = _demo()
         self.assertEqual(demo["engineVersion"], "4.3.0")
         self.assertEqual(demo["meta"]["version"], "4.3.0")
@@ -189,19 +189,19 @@ class VersionAndSceneLexiconTests(StatsConsistencyMixin, unittest.TestCase):
         self.assertEqual(len(retired), 62)
         self.assertTrue({"这么", "怎么", "这样", "什么", "我们"} <= retired)
         entries = _lexicon()
-        self.assertEqual(len(entries), 2553)
+        self.assertEqual(len(entries), 3003)
         self.assertEqual(
             Counter(e["wordClass"] for e in entries),
-            {"动词": 1041, "形容词": 743, "名词": 627, "副词": 51, "拟声词": 44, "量词": 27, "介词/方位词": 20},
+            {"动词": 1175, "形容词": 853, "名词": 833, "副词": 51, "拟声词": 44, "量词": 27, "介词/方位词": 20},
         )
         # 被清退的场景词不再出现；全库不再有「代词」词性（32 个代词全部清退）
         self.assertEqual({e["word"] for e in entries} & retired, set())
         self.assertNotIn("代词", {e["wordClass"] for e in entries})
         scene = [e for e in entries if e["category"] == "scene"]
-        self.assertEqual(len(scene), 460)
+        self.assertEqual(len(scene), 544)
         self.assertEqual(
             Counter(e["wordClass"] for e in scene),
-            {"名词": 254, "形容词": 101, "拟声词": 44, "量词": 27, "介词/方位词": 20, "副词": 10, "动词": 4},
+            {"名词": 329, "形容词": 110, "拟声词": 44, "量词": 27, "介词/方位词": 20, "副词": 10, "动词": 4},
         )
         # 只清退「明显虚词/介词」：仍保留 20 个有场景描写功能的方位词
         scene_words = {e["word"] for e in scene}

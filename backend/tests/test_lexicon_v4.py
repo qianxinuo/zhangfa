@@ -221,7 +221,10 @@ class _V4SeedCase(unittest.TestCase):
 
 class TestV4Metadata(_V4SeedCase):
     def test_version_total_and_new_volume(self) -> None:
-        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.2.0")
+        self.assertEqual(seed.DEFAULT_LEXICON_VERSION,
+                         getattr(storage, "DEFAULT_LEXICON_VERSION", None))
+        self.assertGreaterEqual(tuple(int(part) for part in seed.DEFAULT_LEXICON_VERSION.split(".")),
+                                (4, 2), "词库版本不能低于本文件验收的 4.2.0")
         self.assertEqual(len(self.entries), V4_TOTAL)
         self.assertEqual(len(self.v3_entries), V3_BASELINE_TOTAL)
         self.assertEqual(len(self.new_entries), V4_NEW_TOTAL)
@@ -521,7 +524,6 @@ class TestV4DeterminismAndStorage(_V4SeedCase):
         notes = [e.get("note") for e in normalized if e.get("note")]
         self.assertEqual(len(notes), V4_NEW_TOTAL, "validate_lexicon 应保留 v4 note 字段")
         self.assertEqual(dict(Counter(e["category"] for e in normalized)), V4_COUNTS)
-        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", None), "4.2.0")
         self.assertEqual(storage.DEFAULT_LEXICON_VERSION, seed.DEFAULT_LEXICON_VERSION)
 
 

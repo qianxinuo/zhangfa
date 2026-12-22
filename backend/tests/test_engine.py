@@ -5213,12 +5213,13 @@ class EngineV4TestCase(unittest.TestCase):
         self.assertEqual(polarity["unattributed"], 0)
         self.assertEqual([p["name"] for p in polarity["characters"]], ["阿岚", "阿禾"])
         weilin, huli = polarity["characters"]
-        self.assertEqual([weilin["totalHits"], huli["totalHits"]], [9, 11])
+        # 4.3.0 新增「抱住」后，阿禾的这句对白多命中 1 个带极性动词。
+        self.assertEqual([weilin["totalHits"], huli["totalHits"]], [9, 12])
         self.assertEqual(weilin["actual"], {"positive": 11, "neutral": 89, "negative": 0})
         self.assertEqual(weilin["target"], {"positive": 35, "neutral": 20, "negative": 45})
         self.assertEqual(weilin["diff"], {"positive": -24, "neutral": 69, "negative": -45})
-        self.assertEqual(huli["actual"], {"positive": 0, "neutral": 91, "negative": 9})
-        self.assertEqual(huli["diff"], {"positive": -35, "neutral": 71, "negative": -36})
+        self.assertEqual(huli["actual"], {"positive": 8, "neutral": 84, "negative": 8})
+        self.assertEqual(huli["diff"], {"positive": -27, "neutral": 64, "negative": -37})
         self.assertEqual([weilin["status"], huli["status"]], ["fail", "fail"])
         self.assertEqual(
             [(i["code"], i["severity"], i["title"]) for i in report["issues"] if i["code"].startswith("polarity_")],

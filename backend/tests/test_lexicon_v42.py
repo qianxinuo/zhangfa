@@ -1,7 +1,9 @@
-"""章法 v4.2 常用叙事词增补段验收测试。
+"""章法 v4.2 常用叙事词增补段验收测试（历史冻结段）。
 
 v4.2 只做“追加”：在 v4.1 冻结的 2,378 条之后按 CATEGORY_ORDER 追加 175 条新词，
-不改任何旧词的 ID / 顺序 / 字段。本文件独立写死 v4.2 的期望值，不从 seed 反推；
+不改任何旧词的 ID / 顺序 / 字段。v4.3 起词库继续追加；本文件只截取
+``build_lexicon()[:V42_TOTAL]`` 验收冻结的 v4.2 前缀，后续段由各自测试验收。
+本文件独立写死 v4.2 的期望值，不从 seed 反推；
 v4.1 旧段哈希与冻结口径继续由 ``test_lexicon_v4.py`` 验收。
 
 新词经人工筛选与逐条标注，覆盖情绪、肢体动作、面部神态、心理活动、外貌服饰、
@@ -98,16 +100,21 @@ class LexiconV42Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.all_entries = seed.build_lexicon()
-        cls.frozen = cls.all_entries[:V41_TOTAL]
-        cls.new = cls.all_entries[V41_TOTAL:]
+        cls.v42 = cls.all_entries[:V42_TOTAL]
+        cls.frozen = cls.v42[:V41_TOTAL]
+        cls.new = cls.v42[V41_TOTAL:]
 
     def test_version_and_total(self) -> None:
-        self.assertEqual(seed.DEFAULT_LEXICON_VERSION, "4.2.0")
-        self.assertEqual(getattr(storage, "DEFAULT_LEXICON_VERSION", None), "4.2.0")
-        self.assertEqual(len(self.all_entries), V42_TOTAL)
+        self.assertEqual(seed.DEFAULT_LEXICON_VERSION,
+                         getattr(storage, "DEFAULT_LEXICON_VERSION", None))
+        self.assertGreaterEqual(tuple(int(part) for part in seed.DEFAULT_LEXICON_VERSION.split(".")),
+                                (4, 2), "词库版本不能低于本测试验收的 4.2.0")
+        self.assertGreaterEqual(len(self.all_entries), V42_TOTAL)
+        self.assertEqual(self.v42, self.all_entries[:V42_TOTAL])
         self.assertEqual(len(self.new), V42_NEW_TOTAL)
-        self.assertEqual(dict(Counter(e["category"] for e in self.all_entries)), V42_COUNTS)
-        self.assertEqual(dict(seed.lexicon_counts()), V42_COUNTS)
+        self.assertEqual(dict(Counter(e["category"] for e in self.v42)), V42_COUNTS)
+        self.assertTrue(all(seed.lexicon_counts()[category] >= count
+                            for category, count in V42_COUNTS.items()))
 
     def test_frozen_v41_segment_unchanged(self) -> None:
         self.assertEqual(_canonical_sha256(self.frozen), V41_FULL_SHA256,
@@ -115,8 +122,8 @@ class LexiconV42Tests(unittest.TestCase):
         self.assertEqual(self.all_entries[:V41_TOTAL], self.frozen)
 
     def test_full_hash(self) -> None:
-        self.assertEqual(_canonical_sha256(self.all_entries), V42_FULL_SHA256,
-                         "v4.2 全量词库哈希不符（seed 被改动？）")
+        self.assertEqual(_canonical_sha256(self.v42), V42_FULL_SHA256,
+                         "v4.2 冻结前缀哈希不符（旧词被改动？）")
         self.assertEqual(seed.build_lexicon(), self.all_entries, "构建必须确定")
 
     def test_new_counts_and_classes(self) -> None:
@@ -178,11 +185,11 @@ class LexiconV42Tests(unittest.TestCase):
                              | ({"compositeAction"} if e.get("compositeAction") else set()))
 
     def test_storage_validate_accepts_v42(self) -> None:
-        snapshot = copy.deepcopy(self.all_entries)
-        normalized = storage.validate_lexicon(self.all_entries)
-        self.assertEqual(self.all_entries, snapshot, "validate_lexicon 不应修改入参")
+        snapshot = copy.deepcopy(self.v42)
+        normalized = storage.validate_lexicon(self.v42)
+        self.assertEqual(self.v42, snapshot, "validate_lexicon 不应修改入参")
         self.assertEqual(len(normalized), V42_TOTAL, "validate_lexicon 不应丢弃新增词条")
-        for raw, norm in zip(self.all_entries, normalized):
+        for raw, norm in zip(self.v42, normalized):
             for key, value in raw.items():
                 self.assertEqual(norm.get(key), value, f"validate_lexicon 改了 {raw['id']} 的 {key}")
         self.assertEqual(dict(Counter(e["category"] for e in normalized)), V42_COUNTS)
@@ -194,7 +201,7 @@ class LexiconV42Tests(unittest.TestCase):
         custom.update({"id": "lem_user01", "word": "测试自拟词", "builtin": False})
         old.append(custom)
         self.assertEqual(len(old), V41_TOTAL + 1)
-        merged = storage._migrate_lexicon_to_v3(old, self.all_entries)
+        merged = storage._migrate_lexicon_to_v3(old, self.v42)
         self.assertEqual(len(merged), V42_TOTAL + 1)
         self.assertIn(("emotion", "测试自拟词"), {(e["category"], e["word"]) for e in merged})
         self.assertEqual([e["id"] for e in merged[:V41_TOTAL]], [e["id"] for e in self.frozen],
