@@ -73,6 +73,13 @@ import type {
   ElementKey,
   ElementShareResult,
   EntryCategory,
+  FacetCatalog,
+  FacetContextItem,
+  FacetEntry,
+  FacetPhraseItem,
+  FacetReport,
+  FacetStatRow,
+  FacetVector,
   Issue,
   IssueSeverity,
   OpeningAnchor,
@@ -110,6 +117,7 @@ const SECTIONS = [
   { id: 'report-polarity', label: '角色与场景倾向' },
   { id: 'report-rules', label: '角色与规则' },
   { id: 'report-tags', label: '标签与极性' },
+  { id: 'report-facets', label: '多维标签' },
   { id: 'report-annotations', label: '标注正文' },
   { id: 'report-issues', label: '问题与建议' },
   { id: 'report-prompt', label: 'AI 提示词' },
@@ -418,7 +426,7 @@ function fmtAbs(value: number): string {
 }
 
 /** 当前引擎版本的回退值：仅当 bootstrap.meta.engineVersion 暂缺时使用；后端就绪后以 meta 为准。 */
-const FALLBACK_ENGINE_VERSION = '4.2.0';
+const FALLBACK_ENGINE_VERSION = '4.3.0';
 
 /**
  * 档案编号展示格式：rep_20261221_213721_3465ea → REP-20261221-3465EA。
@@ -799,6 +807,7 @@ interface NormalizedReport {
   methodNote: string;
   engine: string;
   version: string;
+  facets: FacetReport | null;
 }
 
 /**
@@ -1818,6 +1827,7 @@ function normalizeReport(report: Report): NormalizedReport {
     methodNote: text(rawMeta?.methodNote).trim(),
     engine: text(rawMeta?.engine).trim(),
     version: rawVersion,
+    facets: report.facets && typeof report.facets === 'object' ? report.facets : null,
   };
 }
 
@@ -5472,6 +5482,483 @@ function AnnotatedParagraphBlock({
   );
 }
 
+type FacetBrowseKey =
+  | 'domains'
+  | 'domainSubdomains'
+  | 'aestheticTones'
+  | 'imageryFunctions'
+  | 'descriptionObjects'
+  | 'pos';
+
+const FACET_BROWSE_TABS: { key: FacetBrowseKey; label: string }[] = [
+  { key: 'domains', label: '客观领域' },
+  { key: 'domainSubdomains', label: '领域子类' },
+  { key: 'aestheticTones', label: '美学基调' },
+  { key: 'imageryFunctions', label: '意象功能' },
+  { key: 'descriptionObjects', label: '描写对象' },
+  { key: 'pos', label: '词性' },
+];
+
+const FACET_POLARITY_NUMBER: { value: number; label: string }[] = [
+  { value: -2, label: '强负' },
+  { value: -1, label: '弱负' },
+  { value: 0, label: '中性' },
+  { value: 1, label: '弱正' },
+  { value: 2, label: '强正' },
+];
+
+function facetTextLabel(facets: FacetReport, key: string, code: string): string {
+  const dimension = facets.dimensions.find((item) => item.key === key);
+  return dimension?.values.find((item) => item.code === code)?.label ?? code;
+}
+
+function facetStatMax(rows: FacetStatRow[]): number {
+  return Math.max(1, ...rows.map((row) => row.count));
+}
+
+function FacetsSection({
+  data,
+  onLocate,
+}: {
+  data: NormalizedReport;
+  onLocate: (position: number) => void;
+}) {
+  const facets = data.facets;
+  const [browseDim, setBrowseDim] = useState<FacetBrowseKey>('domains');
+  const [facetFilter, setFacetFilter] = useState<{ dim: FacetBrowseKey; code: string } | null>(null);
+  const [selectedWord, setSelectedWord] = useState<string | null>(null);
+
+  const wordRows = useMemo(() => {
+    if (!facets) return [];
+    return Object.entries(facets.words).sort(
+      (a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0], 'zh-Hans-CN'),
+    );
+  }, [facets]);
+
+  if (!facets) {
+    return (
+      <section id="report-facets" className="report-section" aria-labelledby="report-facets-title">
+        <SectionHead
+          id="report-facets"
+          no="07"
+          kicker="MULTI-FACET TAGS · 多维标签"
+          icon={<ListTree size={20} />}
+          title="一词多面，旧库也不退场"
+          description="同一份审校结果，既保留七库分类，也给每个命中词补上词性、客观领域、意象功能、美学基调与数值极性等互斥以外的第二层索引。"
+        />
+        <div className="report-panel">
+          <Notice tone="info">
+            这份报告生成时还没有多维标签快照。回到工作台重新审校，即可生成各维分布、词画像、语境候选与短语结构初筛；旧报告的分数、七库分类、逐段批注不会改变。
+          </Notice>
+        </div>
+      </section>
+    );
+  }
+
+  const browseRows = facets.summary[browseDim] ?? [];
+  const browseMax = facetStatMax(browseRows);
+  const filteredRows = facetFilter
+    ? wordRows.filter(([, stat]) => (stat.facets[facetFilter.dim] ?? []).includes(facetFilter.code))
+    : wordRows;
+  const currentWord =
+    (selectedWord && facets.words[selectedWord] ? selectedWord : null) ??
+    filteredRows[0]?.[0] ??
+    wordRows[0]?.[0] ??
+    null;
+  const currentStat = currentWord ? facets.words[currentWord] : null;
+  const currentEntry = currentStat?.facets ?? null;
+  const basePolarity = facets.summary.polarity;
+  const effectivePolarity = basePolarity.effective;
+  const polarityMax = Math.max(1, ...basePolarity.distribution.map((item) => item.count));
+
+  const toggleFilter = (dim: FacetBrowseKey, code: string) => {
+    setFacetFilter((previous) =>
+      previous && previous.dim === dim && previous.code === code ? null : { dim, code },
+    );
+  };
+
+  const profileGroups: { key: string; label: string; codes: string[] }[] = currentEntry
+    ? [
+        { key: 'pos', label: '词性', codes: currentEntry.pos },
+        { key: 'descriptionObjects', label: '描写对象', codes: currentEntry.descriptionObjects },
+        { key: 'domains', label: '客观领域', codes: currentEntry.domains },
+        { key: 'domainSubdomains', label: '领域子类', codes: currentEntry.domainSubdomains },
+        { key: 'imageryFunctions', label: '意象功能', codes: currentEntry.imageryFunctions },
+        { key: 'aestheticTones', label: '美学基调', codes: currentEntry.aestheticTones },
+      ]
+    : [];
+
+  return (
+    <section id="report-facets" className="report-section" aria-labelledby="report-facets-title">
+      <SectionHead
+        id="report-facets"
+        no="07"
+        kicker="MULTI-FACET TAGS · 多维标签"
+        icon={<ListTree size={20} />}
+        title="一词多面，旧库也不退场"
+        description="七库是创作视角，不是互相排斥的抽屉。同一词可同时落在词性、客观领域、意象功能、美学基调与数值极性上；点击分布条可筛词，点“定位原文”可跳回对应段落。"
+      />
+
+      <div className="facets-overview" aria-label="多维标签命中概览">
+        <div className="facets-stat">
+          <span className="facets-stat__label">命中词次</span>
+          <strong className="facets-stat__value">{fmtInt(facets.summary.markCount)}</strong>
+          <span className="facets-stat__hint">逐段批注不变</span>
+        </div>
+        <div className="facets-stat">
+          <span className="facets-stat__label">不重复词</span>
+          <strong className="facets-stat__value">{fmtInt(facets.summary.uniqueWords)}</strong>
+          <span className="facets-stat__hint">每个词的多维画像</span>
+        </div>
+        <div className="facets-stat">
+          <span className="facets-stat__label">维度</span>
+          <strong className="facets-stat__value">{fmtInt(facets.dimensions.length)}</strong>
+          <span className="facets-stat__hint">含短语结构初筛</span>
+        </div>
+        <div className="facets-stat">
+          <span className="facets-stat__label">语境候选</span>
+          <strong className="facets-stat__value">{fmtInt(facets.context.candidateCount)}</strong>
+          <span className="facets-stat__hint">{facets.context.enabled ? '已参与有效极性' : '当前关闭，仅显示基础极性'}</span>
+        </div>
+      </div>
+
+      <div className="report-tone facets-top">
+        <div className="report-panel facets-panel">
+          <div className="report-panel__head">
+            <div>
+              <MiniKicker>FACET DISTRIBUTION · 多维分布</MiniKicker>
+              <h3 className="report-panel__title">同一批词，换了六种看法</h3>
+            </div>
+            <span className="report-panel__count">各维度内独立占比</span>
+          </div>
+          <div className="facets-tabs" role="tablist" aria-label="选择要浏览的维度">
+            {FACET_BROWSE_TABS.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={browseDim === tab.key}
+                className={cn('facets-tab', browseDim === tab.key && 'is-active')}
+                onClick={() => setBrowseDim(tab.key)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {browseRows.length > 0 ? (
+            <div className="facets-bars" role="list">
+              {browseRows.map((row) => {
+                const isActive = facetFilter?.dim === browseDim && facetFilter.code === row.code;
+                return (
+                  <button
+                    key={row.code}
+                    type="button"
+                    role="listitem"
+                    aria-pressed={isActive}
+                    className={cn('facets-bar', isActive && 'is-active')}
+                    onClick={() => toggleFilter(browseDim, row.code)}
+                    title={isActive ? '取消筛选' : '用这个标签筛选词画像'}
+                  >
+                    <span className="facets-bar__label">{row.label}</span>
+                    <span className="facets-bar__track" aria-hidden="true">
+                      <span
+                        className="facets-bar__fill"
+                        style={{ width: `${Math.max(4, (row.count / browseMax) * 100)}%` }}
+                      />
+                    </span>
+                    <span className="facets-bar__num">
+                      {fmtInt(row.count)}
+                      {typeof row.share === 'number' && (
+                        <span className="facets-bar__share">{fmtPct(row.share)}</span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="report-inline-empty">这一维度暂无命中词。</p>
+          )}
+          <p className="report-panel__note">
+            每个词在单一维度内最多归一个值，不同维度互不排斥；各维度分母不同，不能跨维度相加为 100%。{facetFilter ? '再次点击已选标签可取消筛选。' : '点击任意分布条，可筛选下方词画像。'}
+          </p>
+        </div>
+
+        <div className="report-panel facets-panel facets-polarity-panel">
+          <div className="report-panel__head">
+            <div>
+              <MiniKicker>NUMERIC POLARITY · 数值极性</MiniKicker>
+              <h3 className="report-panel__title">把情绪浓度写成 −2 到 +2</h3>
+            </div>
+            <span className="report-panel__count">计入命中 {fmtInt(basePolarity.rated)} 次</span>
+          </div>
+          <div className="facets-pol" aria-label="五级极性数值分布">
+            {basePolarity.distribution.map((row) => (
+              <div className="facets-pol__cell" key={row.code} data-polarity={row.code}>
+                <span className="facets-pol__value">{row.value > 0 ? `+${row.value}` : row.value}</span>
+                <span className="facets-pol__label">{row.label}</span>
+                <span
+                  className="facets-pol__bar"
+                  aria-hidden="true"
+                  style={{ height: `${Math.max(5, (row.count / polarityMax) * 42)}px` }}
+                />
+                <strong className="facets-pol__num">{fmtInt(row.count)}</strong>
+              </div>
+            ))}
+          </div>
+          <div className="facets-pol-summary">
+            <div>
+              <span>基础均值</span>
+              <strong>{basePolarity.rated > 0 ? basePolarity.average.toFixed(2) : '—'}</strong>
+              <small>基础值，未标记者按 0 计入</small>
+            </div>
+            <div>
+              <span>语境后有效均值</span>
+              <strong>{effectivePolarity.contextEnabled && basePolarity.rated > 0 ? effectivePolarity.average.toFixed(2) : '—'}</strong>
+              <small>
+                {effectivePolarity.contextEnabled
+                  ? `已调整 ${fmtInt(effectivePolarity.adjusted)} 处候选`
+                  : '开启 AI 语境分析并重新审校后计算'}
+              </small>
+            </div>
+          </div>
+          <p className="report-panel__note">
+            {effectivePolarity.contextEnabled
+              ? (effectivePolarity.adjusted > 0
+                  ? '有效均值在基础值上计入语境候选的修正；原始五级极性、各词命中与总分 / 结论不写回、不改分。'
+                  : '语境分析已开启，本次没有候选需要调整；有效均值与基础均值相同；不写回五级极性、不改分。')
+              : '未开启 AI 语境分析：这里只做 −2…+2 的数值化读法，不改变原五级极性统计；可在工作台开启后重新审校。'}
+          </p>
+        </div>
+      </div>
+
+      <div className="facets-lower">
+        <div className="report-panel facets-words-panel">
+          <div className="report-panel__head">
+            <div>
+              <MiniKicker>WORD PROFILE · 词画像</MiniKicker>
+              <h3 className="report-panel__title">选择一个词，看它的多维身份</h3>
+            </div>
+            <span className="report-panel__count">
+              {filteredRows.length === wordRows.length
+                ? `${fmtInt(wordRows.length)} 个命中词`
+                : `筛选出 ${fmtInt(filteredRows.length)} / ${fmtInt(wordRows.length)} 个词`}
+            </span>
+          </div>
+          {facetFilter && (
+            <div className="facets-filter-chip">
+              <span>当前筛选：{facetTextLabel(facets, facetFilter.dim, facetFilter.code)}</span>
+              <button type="button" onClick={() => setFacetFilter(null)} aria-label="清除词画像筛选">
+                清除
+              </button>
+            </div>
+          )}
+          <div className="facets-word-tabs" role="group" aria-label="命中的不重复词">
+            {filteredRows.map(([word, stat]) => (
+              <button
+                key={word}
+                type="button"
+                className={cn('facets-word-tab', currentWord === word && 'is-active')}
+                aria-pressed={currentWord === word}
+                onClick={() => setSelectedWord(word)}
+              >
+                <span>{word}</span>
+                <small>{stat.count}</small>
+              </button>
+            ))}
+            {filteredRows.length === 0 && <p className="report-inline-empty">没有符合这个标签的命中词。</p>}
+          </div>
+          {currentWord && currentStat && currentEntry && (
+            <div className="facet-word-card" data-facet-word={currentWord}>
+              <div className="facet-word-card__head">
+                <div>
+                  <strong className="facet-word-card__word">{currentWord}</strong>
+                  <span className="facet-word-card__category">
+                    {CATEGORY_MAP[currentStat.category]?.label ?? currentStat.category} · 命中 {fmtInt(currentStat.count)} 次
+                  </span>
+                </div>
+                <span className="facet-word-card__basis">极性依据：{currentEntry.polarityBasis}</span>
+              </div>
+              <div className="facet-profile">
+                {profileGroups.map((group) => (
+                  <div className="facet-profile__row" key={group.key}>
+                    <span className="facet-profile__label">{group.label}</span>
+                    <span className="facet-profile__values">
+                      {group.codes.length > 0 ? (
+                        group.codes.map((code) => (
+                          <span className="facet-chip" key={code}>
+                            {facetTextLabel(facets, group.key, code)}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="facet-chip facet-chip--empty">未标注</span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+                <div className="facet-profile__row">
+                  <span className="facet-profile__label">数值极性</span>
+                  <span className="facet-profile__polarity" aria-label={`数值极性 ${currentEntry.polarityValue}`}>
+                    <span className="facet-polarity-scale" aria-hidden="true">
+                      {FACET_POLARITY_NUMBER.map((item) => (
+                        <span
+                          key={item.value}
+                          className={cn('facet-polarity-dot', item.value === currentEntry.polarityValue && 'is-active')}
+                        >
+                          {item.value > 0 ? `+${item.value}` : item.value}
+                        </span>
+                      ))}
+                    </span>
+                    <strong>
+                      {FACET_POLARITY_NUMBER.find((item) => item.value === currentEntry.polarityValue)?.label ??
+                        currentEntry.polarityValue}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+          <p className="report-panel__note">
+            词性为基于词形的启发式初标；客观领域、意象功能与美学基调是创作向的多标签，来自词形 / 图式与词库语义映射。数值极性优先沿用原五级极性，情感按情绪标签、意象与心理按词义精选值补齐，其余未标注按 0 计入；只作创作参考，不写回旧五级极性统计或评分。
+          </p>
+        </div>
+
+        <div className="report-panel facets-context-panel">
+          <div className="report-panel__head">
+            <div>
+              <MiniKicker>CONTEXT CANDIDATES · 语境候选</MiniKicker>
+              <h3 className="report-panel__title">这个词落在这里，还作数吗？</h3>
+            </div>
+            <span className="report-panel__count">
+              {facets.context.enabled
+                ? `${fmtInt(facets.context.candidateCount)} 个候选`
+                : '语境分析未开启'}
+            </span>
+          </div>
+          {facets.context.enabled ? (
+            facets.context.items.length > 0 ? (
+              <ul className="facets-context-list">
+                {facets.context.items.map((item, index) => (
+                  <li
+                    className="facets-context-item"
+                    key={`${item.paragraphIndex}-${item.start}-${index}`}
+                    data-context-word={item.word}
+                  >
+                    <div className="facets-context-item__top">
+                      <strong>{item.word}</strong>
+                      <span className="facet-chip">{CATEGORY_MAP[item.category]?.label ?? item.category}</span>
+                      <span className="facets-shift">
+                        {item.baseValue > 0 ? `+${item.baseValue}` : item.baseValue} →{' '}
+                        {item.suggestedValue > 0 ? `+${item.suggestedValue}` : item.suggestedValue}
+                        <small>{item.suggestedLabel}</small>
+                      </span>
+                      <span className="facets-confidence">可信度 {Math.round(item.confidence * 100)}%</span>
+                    </div>
+                    <blockquote className="facets-context-item__clause">“{item.clause}”</blockquote>
+                    <div className="facets-context-item__meta">
+                      {item.positiveCues.length > 0 && <span>正向线索：{item.positiveCues.join('、')}</span>}
+                      {item.negativeCues.length > 0 && <span>负向线索：{item.negativeCues.join('、')}</span>}
+                      {item.contrast && <span>转折让步</span>}
+                      {item.reviewRequired && <span>建议人工复核</span>}
+                    </div>
+                    <div className="facets-context-item__foot">
+                      <span>{item.basis}</span>
+                      <button
+                        type="button"
+                        className="report-mini-btn"
+                        onClick={() => onLocate(item.paragraphIndex)}
+                        aria-label={`定位第 ${item.paragraphIndex + 1} 段的 ${item.word}`}
+                      >
+                        定位第 {item.paragraphIndex + 1} 段
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="report-inline-empty">
+                已开启语境分析，但本稿没有发现“基础极性与局部线索相冲突”的候选。基础极性保持不变。
+              </p>
+            )
+          ) : (
+            <p className="report-inline-empty">
+              语境分析当前关闭。回到工作台打开“AI 语境分析（本地候选）”后重新审校，可查看基础极性在局部转折 / 程度 / 例证线索下是否应下调或上调。
+            </p>
+          )}
+          {facets.context.truncated && (
+            <p className="report-panel__note">候选较多，此处仅展示前 {facets.context.items.length} 条。</p>
+          )}
+          <p className="report-panel__note">{facets.context.methodNote}</p>
+        </div>
+      </div>
+
+      <div className="report-panel facets-phrase-panel">
+        <div className="report-panel__head">
+          <div>
+            <MiniKicker>PHRASE STRUCTURE · 短语结构</MiniKicker>
+            <h3 className="report-panel__title">短语不是词的另一枚标签，而是一道边界</h3>
+          </div>
+          <span className="report-panel__count">{fmtInt(facets.phrases.total)} 条候选 · 规则初筛</span>
+        </div>
+        <div className="facets-phrase-counts" aria-label="短语结构候选类型">
+          {facets.phrases.counts.map((item) => (
+            <span className="facet-chip" key={item.code}>
+              {item.label} {fmtInt(item.count)}
+            </span>
+          ))}
+        </div>
+        {facets.phrases.items.length > 0 ? (
+          <>
+            <div className="facets-phrase-list">
+              {facets.phrases.items.slice(0, 12).map((item) => (
+                <div className="facets-phrase" key={`${item.paragraphIndex}-${item.start}-${item.end}-${item.kind}`}>
+                  <span className="facet-chip facets-phrase__label">{item.label}</span>
+                  <span className="facets-phrase__text">{item.text}</span>
+                  <span className="facets-phrase__where">第 {item.paragraphIndex + 1} 段</span>
+                  <button
+                    type="button"
+                    className="report-mini-btn"
+                    onClick={() => onLocate(item.paragraphIndex)}
+                    aria-label={`定位第 ${item.paragraphIndex + 1} 段的短语 ${item.text}`}
+                  >
+                    定位原文
+                  </button>
+                </div>
+              ))}
+            </div>
+            {facets.phrases.items.length > 12 && (
+              <details className="facets-phrase-more">
+                <summary>展开其余 {fmtInt(facets.phrases.items.length - 12)} 条短语候选</summary>
+                <div className="facets-phrase-list">
+                  {facets.phrases.items.slice(12).map((item) => (
+                    <div className="facets-phrase" key={`${item.paragraphIndex}-${item.start}-${item.end}-${item.kind}`}>
+                      <span className="facet-chip facets-phrase__label">{item.label}</span>
+                      <span className="facets-phrase__text">{item.text}</span>
+                      <span className="facets-phrase__where">第 {item.paragraphIndex + 1} 段</span>
+                      <button
+                        type="button"
+                        className="report-mini-btn"
+                        onClick={() => onLocate(item.paragraphIndex)}
+                        aria-label={`定位第 ${item.paragraphIndex + 1} 段的短语 ${item.text}`}
+                      >
+                        定位原文
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
+          </>
+        ) : (
+          <p className="report-inline-empty">本稿未匹配到高置信短语结构模板；规则初筛不代表句法分析。</p>
+        )}
+        <p className="report-panel__note">{facets.phrases.note}</p>
+      </div>
+      <p className="facets-footnote">{facets.note}</p>
+    </section>
+  );
+}
+
 function TextSection({ data, located }: { data: NormalizedReport; located: number | null }) {
   const hasParagraphs = data.paragraphs.length > 0;
   const hasSnapshot = data.articleSnapshot.trim().length > 0;
@@ -5497,7 +5984,7 @@ function TextSection({ data, located }: { data: NormalizedReport; located: numbe
     <section id="report-annotations" className="report-section" aria-labelledby="report-annotations-title">
     <SectionHead
       id="report-annotations"
-      no="07"
+      no="08"
         kicker="ANNOTATED TEXT · 标注正文"
         icon={<BookOpenText size={20} />}
         title="把批注，写回原文里"
@@ -5745,7 +6232,7 @@ function IssuesSection({
     <section id="report-issues" className="report-section" aria-labelledby="report-issues-title">
       <SectionHead
         id="report-issues"
-        no="08"
+        no="09"
         kicker="MARKS & REVISIONS · 问题与建议"
         icon={<PenLine size={20} />}
         title="该改的地方，一处不落"
@@ -5880,7 +6367,7 @@ function PromptSection({ prompt }: { prompt: string }) {
     <section id="report-prompt" className="report-section" aria-labelledby="report-prompt-title">
       <SectionHead
         id="report-prompt"
-        no="09"
+        no="10"
         kicker="HANDOFF · 交给另一个 AI"
         icon={<Bot size={20} />}
         title="复检与改写提示词"
@@ -6212,6 +6699,7 @@ function ReportDocument({
       <PolaritySection data={data} onLocate={handleLocate} />
       <CastSection data={data} />
       <ToneSection data={data} />
+      <FacetsSection data={data} onLocate={handleLocate} />
       <TextSection data={data} located={located} />
       <IssuesSection data={data} onLocate={handleLocate} />
       <PromptSection prompt={data.prompt} />
