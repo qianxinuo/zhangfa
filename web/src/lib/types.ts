@@ -655,7 +655,8 @@ export interface FacetVector {
   domainSubdomains: string[];
   imageryFunctions: string[];
   aestheticTones: string[];
-  polarityValue: number;
+  /** null = 未标注；绝不当作中性 0。 */
+  polarityValue: number | null;
   polarityBasis: string;
 }
 
@@ -671,6 +672,12 @@ export interface FacetCatalog {
   stats: {
     entryCount: number;
     values: Record<string, Record<string, number>>;
+    polarity: {
+      distribution: Record<Polarity, number>;
+      average: number | null;
+      rated: number;
+      unrated: number;
+    };
   };
 }
 
@@ -738,11 +745,12 @@ export interface FacetReport {
     aestheticTones: FacetStatRow[];
     polarity: {
       distribution: FacetPolarityDistributionRow[];
-      average: number;
+      average: number | null;
       rated: number;
+      unrated: number;
       effective: {
         distribution: FacetPolarityDistributionRow[];
-        average: number;
+        average: number | null;
         adjusted: number;
         contextEnabled: boolean;
       };

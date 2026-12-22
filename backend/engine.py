@@ -4546,7 +4546,8 @@ def _prompt_facets_lines(report: dict) -> list[str]:
 
     out: list[str] = ["", "## 五之二、多维标签与创作约束（Facets）"]
     out.append(
-        "- 说明：每个词同时具备词性、描写对象、客观领域、意象功能、美学基调与数值极性（强正面 +2 / 弱正面 +1 / 中性 0 / 弱负面 −1 / 强负面 −2）。"
+        "- 说明：每个词可有词性、描写对象、客观领域、美学基调与数值极性（强正面 +2 / 弱正面 +1 / 中性 0 / 弱负面 −1 / 强负面 −2）；"
+        "未标注的极性为 null，不是 0，不参与均值。意象功能是语境功能，静态词库不预设（显示为 —），不得把静态字段当成属性。"
         "这是旧七库 / 五级极性 / 评分之外的分析层，不改变旧结论；短语结构为启发式初筛，需人工复核。"
     )
     words = data.get("words") if isinstance(data.get("words"), dict) else {}
@@ -4561,17 +4562,19 @@ def _prompt_facets_lines(report: dict) -> list[str]:
             if not facets_for_word:
                 out.append(f"  - 「{word}」×{item.get('count', 0)}：词库中无对应词条，未映射多维标签。")
                 continue
-            try:
-                polarity_value = int(facets_for_word.get("polarityValue", 0))
-            except (TypeError, ValueError):
-                polarity_value = 0
+            raw_polarity = facets_for_word.get("polarityValue")
+            if isinstance(raw_polarity, bool) or not isinstance(raw_polarity, (int, float)):
+                polarity_text = "未标注（null，不计入均值）"
+            else:
+                polarity_value = int(raw_polarity)
+                polarity_text = f"{polarity_value:+d}（{_named('polarityValue', [str(polarity_value)])}）"
             out.append(
                 f"  - 「{word}」×{item.get('count', 0)}：词性[{_named('pos', facets_for_word.get('pos'))}]；"
                 f"描写对象[{_named('descriptionObjects', facets_for_word.get('descriptionObjects'))}]；"
                 f"客观领域[{_named('domains', facets_for_word.get('domains'))}]；"
                 f"意象功能[{_named('imageryFunctions', facets_for_word.get('imageryFunctions'))}]；"
                 f"美学基调[{_named('aestheticTones', facets_for_word.get('aestheticTones'))}]；"
-                f"极性数值 {polarity_value:+d}（{_named('polarityValue', [str(polarity_value)])}）。"
+                f"极性数值 {polarity_text}。"
             )
     for key, title in (
         ("pos", "词性分布"),
@@ -4594,6 +4597,7 @@ def _prompt_facets_lines(report: dict) -> list[str]:
     polarity = summary.get("polarity") if isinstance(summary.get("polarity"), dict) else {}
     distribution = polarity.get("distribution") if isinstance(polarity.get("distribution"), list) else []
     if distribution:
+        average = polarity.get("average")
         out.append(
             "- 数值极性分布："
             + "、".join(
@@ -4601,13 +4605,16 @@ def _prompt_facets_lines(report: dict) -> list[str]:
                 for row in distribution
                 if isinstance(row, dict)
             )
-            + f"；平均极性 {polarity.get('average', 0)}（标定 {polarity.get('rated', 0)} 处）。"
+            + f"；平均极性 {average if isinstance(average, (int, float)) and not isinstance(average, bool) else '—'}"
+            + f"（仅标定 {polarity.get('rated', 0)} 处；未标注 {polarity.get('unrated', 0)} 处不按 0 计入）。"
         )
     effective = polarity.get("effective") if isinstance(polarity.get("effective"), dict) else {}
     if effective and effective.get("contextEnabled"):
+        effective_average = effective.get("average")
         out.append(
-            f"- 语境后数值极性（仅 facets 视角，旧五级极性/评分不变）：平均 {effective.get('average', 0)}，"
-            f"候选修正计入 {effective.get('adjusted', 0)} 处。"
+            f"- 语境后数值极性（仅 facets 视角，旧五级极性/评分不变）：平均 "
+            f"{effective_average if isinstance(effective_average, (int, float)) and not isinstance(effective_average, bool) else '—'}，"
+            f"候选修正计入 {effective.get('adjusted', 0)} 处；仍只按已标定词次计算。"
         )
     context = data.get("context") if isinstance(data.get("context"), dict) else {}
     if context.get("enabled"):
@@ -4663,7 +4670,7 @@ def _prompt_facets_lines(report: dict) -> list[str]:
             + "。若作者明确要求某类语气句数量，应以此计数为基线保留或调整，不得把陈述句一律改成感叹句。"
         )
     out.append(
-        "- 多维标签用途：归纳题材领域与美学基调、核对意象功能与数值极性是否服务于章节氛围；不得把标签当作新增情节、设定或人物关系的依据。"
+        "- 多维标签用途：归纳题材领域与美学基调、核对已标定数值极性是否服务于章节氛围；意象功能是待结合原文判断的语境功能，静态层为空不代表未命中，不得臆测；也不得把标签当作新增情节、设定或人物关系的依据。"
     )
     return out
 
@@ -5160,7 +5167,8 @@ def _markdown_facets_lines(report: dict) -> list[str]:
     lines: list[str] = ["## 十七、多维标签与创作约束（Facets）", ""]
     note = data.get("note")
     lines.append(
-        "> 多维标签为分析层派生结果：同一词可同时具备词性、描写对象、客观领域、意象功能、美学基调与数值极性；"
+        "> 多维标签为分析层派生结果：同一词可同时具备词性、描写对象、客观领域、美学基调与数值极性；"
+        "意象功能是语境功能，静态词库不预设。未标注的数值极性为 null，不按 0 计入均值。"
         "与旧七库 / 五级极性 / 评分并行，不改变旧口径。语境修正与短语结构均为启发式候选，需人工复核。"
     )
     lines.append("")
@@ -5188,16 +5196,17 @@ def _markdown_facets_lines(report: dict) -> list[str]:
             if not fs:
                 lines.append(f"| {_md_cell(word)} | {item.get('count', 0)} | — | — | — | — | — | 未映射 |")
                 continue
-            try:
-                value = int(fs.get("polarityValue", 0))
-            except (TypeError, ValueError):
-                value = 0
-            value_label = _named("polarityValue", [str(value)])
+            raw_value = fs.get("polarityValue")
+            if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
+                value_cell = "未标注"
+            else:
+                value = int(raw_value)
+                value_cell = f"{value:+d}（{_md_cell(_named('polarityValue', [str(value)]))}）"
             lines.append(
                 f"| {_md_cell(word)} | {item.get('count', 0)} | {_md_cell(_named('pos', fs.get('pos')))} | "
                 f"{_md_cell(_named('descriptionObjects', fs.get('descriptionObjects')))} | "
                 f"{_md_cell(_named('domains', fs.get('domains')))} | {_md_cell(_named('imageryFunctions', fs.get('imageryFunctions')))} | "
-                f"{_md_cell(_named('aestheticTones', fs.get('aestheticTones')))} | {value:+d}（{_md_cell(value_label)}） |"
+                f"{_md_cell(_named('aestheticTones', fs.get('aestheticTones')))} | {value_cell} |"
             )
         lines.append("")
         if len(ranked) > 20:
@@ -5227,17 +5236,21 @@ def _markdown_facets_lines(report: dict) -> list[str]:
     polarity = summary.get("polarity") if isinstance(summary.get("polarity"), dict) else {}
     pol_rows = [row for row in (polarity.get("distribution") or []) if isinstance(row, dict)]
     if pol_rows:
+        average = polarity.get("average")
         lines.append(
             "- 数值极性："
             + "、".join(
                 f"{row.get('label', row.get('code'))}({int(row.get('value', 0)):+d}) {row.get('count', 0)} 处" for row in pol_rows
             )
-            + f"；平均极性 {polarity.get('average', 0)}（标定 {polarity.get('rated', 0)} 处）"
+            + f"；平均极性 {average if isinstance(average, (int, float)) and not isinstance(average, bool) else '—'}"
+            + f"（仅标定 {polarity.get('rated', 0)} 处；未标注 {polarity.get('unrated', 0)} 处不按 0 计入）"
         )
     effective = polarity.get("effective") if isinstance(polarity.get("effective"), dict) else {}
     if effective and effective.get("contextEnabled"):
+        effective_average = effective.get("average")
         lines.append(
-            f"- 语境后数值极性（仅 facets 视角，旧五级极性/评分不变）：平均 {effective.get('average', 0)}，"
+            f"- 语境后数值极性（仅 facets 视角，旧五级极性/评分不变）：平均 "
+            f"{effective_average if isinstance(effective_average, (int, float)) and not isinstance(effective_average, bool) else '—'}，"
             f"候选修正计入 {effective.get('adjusted', 0)} 处。"
         )
     lines.append("")
@@ -5313,7 +5326,7 @@ def _markdown_facets_lines(report: dict) -> list[str]:
             + "、".join(f"{act} {count} 句" for act, count in speech_counts.items())
             + "；可作改写时的约束参考，不得为凑数量改变立场或情节。"
         )
-    lines.append("- 多维标签仅用于辅助判断题材领域、意象功能与氛围；不得据此虚构原文没有的情节、设定或人物关系。")
+    lines.append("- 多维标签仅用于辅助判断题材领域、美学基调与氛围；意象功能是语境功能，静态词库未预设，不得当作事实；不得据此虚构原文没有的情节、设定或人物关系。")
     if isinstance(note, str) and note:
         lines.append("")
         lines.append(f"> {note}")

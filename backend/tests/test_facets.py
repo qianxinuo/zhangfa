@@ -48,7 +48,7 @@ class FacetCatalogTests(unittest.TestCase):
                 "imageryFunctions", "aestheticTones", "polarityValue", "polarityBasis",
             ):
                 self.assertIn(key, item)
-            self.assertIn(item["polarityValue"], (-2, -1, 0, 1, 2))
+            self.assertIn(item["polarityValue"], (-2, -1, 0, 1, 2, None))
 
     def test_dimensions_offer_the_requested_multi_dimension_vocabulary(self):
         dims = {d["key"]: d for d in self.catalog["dimensions"]}
@@ -63,6 +63,11 @@ class FacetCatalogTests(unittest.TestCase):
         self.assertTrue({"名词", "动词", "形容词", "副词", "代词", "数词", "量词", "介词（含方位词）", "连词", "助词", "语气词"} <= pos_labels)
         domain_labels = {v["label"] for v in dims["domains"]["values"]}
         self.assertTrue({"社会与政治", "宗教与神学", "医疗与生物", "工业与制造", "自然与地理", "人造与器物"} <= domain_labels)
+        self.assertEqual(len(domain_labels), 6)
+        self.assertNotIn("心理与情绪（扩展）", domain_labels)
+        self.assertNotIn("日常与通用（兜底）", domain_labels)
+        self.assertEqual(dims["imageryFunctions"]["kind"], "context")
+        self.assertEqual(dims["imageryFunctions"]["scope"], "context")
         self.assertEqual(
             [v["label"] for v in dims["aestheticTones"]["values"]],
             ["暗黑", "哥特", "神圣", "崇高", "冷酷", "温情", "颓废"],
@@ -79,7 +84,8 @@ class FacetCatalogTests(unittest.TestCase):
         self.assertEqual(sacrifice["descriptionObjects"], ["imagery"])
         self.assertEqual(sacrifice["domains"], ["religion"])
         self.assertIn("ritual", sacrifice["domainSubdomains"])
-        self.assertIn("core", sacrifice["imageryFunctions"])
+        # 意象功能是语境功能，静态词库不预设，更不能用主题词表硬凑。
+        self.assertEqual(sacrifice["imageryFunctions"], [])
         self.assertTrue({"dark", "sacred"} <= set(sacrifice["aestheticTones"]))
         self.assertEqual(sacrifice["polarityValue"], -1)
         self.assertEqual(sacrifice["polarityBasis"], "curated")
@@ -107,8 +113,8 @@ class FacetCatalogTests(unittest.TestCase):
         # v4.3 新增词不另建一套标签体系：沿用同一套 facet 规则，自动落成多维画像。
         angry = self.by_word["暴跳如雷"]
         self.assertEqual(angry["descriptionObjects"], ["emotion"])
-        self.assertEqual(angry["domains"], ["mind"])
-        self.assertIn("emotion_state", angry["domainSubdomains"])
+        self.assertEqual(angry["domains"], [])
+        self.assertEqual(angry["domainSubdomains"], [])
         self.assertEqual(angry["polarityValue"], -2)
         self.assertEqual(angry["polarityBasis"], "tag")
         self.assertIn("dark", angry["aestheticTones"])
@@ -119,14 +125,82 @@ class FacetCatalogTests(unittest.TestCase):
 
         ghost = self.by_word["恶鬼"]
         self.assertEqual(ghost["descriptionObjects"], ["imagery"])
-        self.assertIn("religion", ghost["domains"])
-        self.assertIn("atmosphere", ghost["imageryFunctions"])
+        self.assertEqual(ghost["domains"], [])
+        self.assertEqual(ghost["imageryFunctions"], [])
+        self.assertIsNone(ghost["polarityValue"])
         self.assertIn("dark", ghost["aestheticTones"])
 
         hair = self.by_word["长发"]
         self.assertEqual(hair["descriptionObjects"], ["appearance"])
         self.assertEqual(hair["polarityValue"], 0)
         self.assertEqual(hair["polarityBasis"], "lexicon")
+
+    def test_objective_domains_do_not_invent_mind_or_general(self):
+        allowed = {"society", "religion", "medical", "industry", "nature", "artifact"}
+        known_domains = {
+            d["code"]
+            for d in self.catalog["dimensions"]
+            if d["key"] == "domains"
+            for d in d["values"]
+        }
+        self.assertEqual(known_domains, allowed)
+        sub_codes = {
+            v["code"]
+            for d in self.catalog["dimensions"]
+            if d["key"] == "domainSubdomains"
+            for v in d["values"]
+        }
+        self.assertFalse(sub_codes & {"emotion_state", "psyche_state", "cognition"})
+        for entry in self.catalog["entries"].values():
+            self.assertTrue(set(entry["domains"]) <= allowed)
+            self.assertTrue(set(entry["domainSubdomains"]) <= sub_codes)
+        # 情绪形容词、面部动作不属于客观世界领域，应留空而不是挂到一个虚构领域。
+        for word in ("欣喜", "愤怒", "做鬼脸", "眼神", "回过神"):
+            self.assertEqual(self.by_word[word]["domains"], [], word)
+        # 有明确词义的仍应保留：月光属于天文，不能因为去掉兜底而全删。
+        self.assertEqual(self.by_word["月光"]["domains"], ["nature"])
+        self.assertIn("astronomy", self.by_word["月光"]["domainSubdomains"])
+
+    def test_imagery_functions_are_never_prefilled_in_static_catalog(self):
+        for entry in self.catalog["entries"].values():
+            self.assertEqual(entry["imageryFunctions"], [])
+        self.assertEqual(self.catalog["stats"]["values"].get("imageryFunctions", {}), {})
+        # 去掉伪“意象功能”不等于把真实词义一起删掉：香炉仍是宗教器物。
+        self.assertIn("religion", self.by_word["香炉"]["domains"])
+        self.assertIn("artifact", self.by_word["香炉"]["domains"])
+
+    def test_unrated_polarity_is_null_and_excluded_from_average(self):
+        entries = list(self.catalog["entries"].values())
+        unrated = [e for e in entries if e["polarityBasis"] == "unrated"]
+        rated = [e for e in entries if e["polarityBasis"] != "unrated"]
+        self.assertGreater(len(unrated), 0)
+        self.assertGreater(len(rated), 0)
+        self.assertTrue(all(e["polarityValue"] is None for e in unrated))
+        self.assertTrue(all(e["polarityValue"] in (-2, -1, 0, 1, 2) for e in rated))
+        stats = self.catalog["stats"]
+        self.assertNotIn("polarityValue", stats["values"])
+        self.assertEqual(stats["polarity"]["rated"], len(rated))
+        self.assertEqual(stats["polarity"]["unrated"], len(unrated))
+        self.assertEqual(sum(stats["polarity"]["distribution"].values()), len(rated))
+        expected = sum(e["polarityValue"] for e in rated) / len(rated)
+        self.assertAlmostEqual(stats["polarity"]["average"], round(expected, 3))
+
+    def test_new_word_matches_by_exact_dictionary_not_keyword_guess(self):
+        # 自拟词只按明确的客观领域 / 子领域词表命中，不能因词面包含“魔”“神”等字就联想。
+        base = next(iter(self.catalog["entries"].values()))
+        dummy = {
+            **base,
+            "id": "custom-probe",
+            "word": "机械恶魔的魔法神庙",
+            "category": "imagery",
+            "tag": "宗教意象",
+            "wordClass": "名词",
+            "polarity": None,
+        }
+        facet = facets.derive_entry_facets(dummy)
+        guessed_domains = {"mind", "general"}
+        self.assertFalse(set(facet["domains"]) & guessed_domains)
+        self.assertEqual(facet["imageryFunctions"], [])
 
     def test_no_source_metadata_or_note_is_added_to_catalog(self):
         serialized = repr(self.catalog)
@@ -168,7 +242,27 @@ class FacetReportTests(unittest.TestCase):
             data["summary"]["polarity"]["effective"]["average"],
             data["summary"]["polarity"]["average"],
         )
+        pol = data["summary"]["polarity"]
+        self.assertEqual(pol["rated"] + pol["unrated"], data["summary"]["markCount"])
+        self.assertEqual(sum(row["count"] for row in pol["distribution"]), pol["rated"])
+        self.assertGreater(pol["unrated"], 0)
         self.assertGreater(data["phrases"]["total"], 0)
+
+    def test_unrated_report_word_stays_null_and_is_not_zero(self):
+        project = samples.default_project()
+        project["title"] = "未标注试验"
+        project["article"] = "他遇见恶鬼。"
+        report = engine.analyze(project, self.lexicon)
+        pol = report["facets"]["summary"]["polarity"]
+        self.assertEqual((pol["rated"], pol["unrated"]), (0, 1))
+        self.assertIsNone(pol["average"])
+        self.assertIsNone(pol["effective"]["average"])
+        word = report["facets"]["words"]["恶鬼"]["facets"]
+        self.assertIsNone(word["polarityValue"])
+        self.assertIn("dark", word["aestheticTones"])
+        markdown = engine.build_markdown(report)
+        self.assertIn("| 恶鬼 | 1 | 名词 | 意象 | — | — | 暗黑 | 未标注 |", markdown)
+        self.assertIn("平均极性 —（仅标定 0 处；未标注 1 处不按 0 计入）", markdown)
 
     def test_context_switch_is_opt_in_and_candidates_are_conservative(self):
         off = self._report()

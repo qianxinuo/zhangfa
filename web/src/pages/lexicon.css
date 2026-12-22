@@ -3564,6 +3564,17 @@
   color: var(--cinnabar-dark);
 }
 
+.lex-facets-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.lex-facets-chip:disabled:hover {
+  border-color: var(--line);
+  background: rgba(255, 253, 249, 0.74);
+  color: var(--ink-soft);
+}
+
 .lex-facets-chip__count {
   padding: 0 4px;
   border-radius: 5px;
@@ -3723,6 +3734,15 @@
   font-size: 9.5px;
   letter-spacing: 0.03em;
   white-space: nowrap;
+}
+
+.lex-facets__profile-list dt.is-current {
+  color: var(--cinnabar-dark);
+  font-weight: 700;
+}
+
+.lex-facets__profile-list dt.is-current::before {
+  content: '▸ ';
 }
 
 .lex-facets__profile-list dd {

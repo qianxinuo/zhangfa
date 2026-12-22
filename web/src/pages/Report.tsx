@@ -5507,6 +5507,13 @@ const FACET_POLARITY_NUMBER: { value: number; label: string }[] = [
   { value: 2, label: '强正' },
 ];
 
+const FACET_POLARITY_BASIS_LABEL: Record<string, string> = {
+  lexicon: '原五级极性',
+  tag: '情绪标签',
+  curated: '词义精选',
+  unrated: '未标注',
+};
+
 function facetTextLabel(facets: FacetReport, key: string, code: string): string {
   const dimension = facets.dimensions.find((item) => item.key === key);
   return dimension?.values.find((item) => item.code === code)?.label ?? code;
@@ -5544,7 +5551,7 @@ function FacetsSection({
           kicker="MULTI-FACET TAGS · 多维标签"
           icon={<ListTree size={20} />}
           title="一词多面，旧库也不退场"
-          description="同一份审校结果，既保留七库分类，也给每个命中词补上词性、客观领域、意象功能、美学基调与数值极性等互斥以外的第二层索引。"
+          description="同一份审校结果，既保留七库分类，也给每个命中词补上词性、描写对象、可确认的客观领域、美学基调与已标定数值极性等第二层索引；意象功能是语境功能，不预填到静态词库里。"
         />
         <div className="report-panel">
           <Notice tone="info">
@@ -5561,9 +5568,8 @@ function FacetsSection({
     ? wordRows.filter(([, stat]) => (stat.facets[facetFilter.dim] ?? []).includes(facetFilter.code))
     : wordRows;
   const currentWord =
-    (selectedWord && facets.words[selectedWord] ? selectedWord : null) ??
+    (selectedWord && filteredRows.some(([word]) => word === selectedWord) ? selectedWord : null) ??
     filteredRows[0]?.[0] ??
-    wordRows[0]?.[0] ??
     null;
   const currentStat = currentWord ? facets.words[currentWord] : null;
   const currentEntry = currentStat?.facets ?? null;
@@ -5572,19 +5578,20 @@ function FacetsSection({
   const polarityMax = Math.max(1, ...basePolarity.distribution.map((item) => item.count));
 
   const toggleFilter = (dim: FacetBrowseKey, code: string) => {
+    setSelectedWord(null);
     setFacetFilter((previous) =>
       previous && previous.dim === dim && previous.code === code ? null : { dim, code },
     );
   };
 
-  const profileGroups: { key: string; label: string; codes: string[] }[] = currentEntry
+  const profileGroups: { key: string; label: string; codes: string[]; emptyLabel: string }[] = currentEntry
     ? [
-        { key: 'pos', label: '词性', codes: currentEntry.pos },
-        { key: 'descriptionObjects', label: '描写对象', codes: currentEntry.descriptionObjects },
-        { key: 'domains', label: '客观领域', codes: currentEntry.domains },
-        { key: 'domainSubdomains', label: '领域子类', codes: currentEntry.domainSubdomains },
-        { key: 'imageryFunctions', label: '意象功能', codes: currentEntry.imageryFunctions },
-        { key: 'aestheticTones', label: '美学基调', codes: currentEntry.aestheticTones },
+        { key: 'pos', label: '词性', codes: currentEntry.pos, emptyLabel: '未标注' },
+        { key: 'descriptionObjects', label: '描写对象', codes: currentEntry.descriptionObjects, emptyLabel: '未标注' },
+        { key: 'domains', label: '客观领域', codes: currentEntry.domains, emptyLabel: '未标注' },
+        { key: 'domainSubdomains', label: '领域子类', codes: currentEntry.domainSubdomains, emptyLabel: '未标注' },
+        { key: 'imageryFunctions', label: '意象功能', codes: currentEntry.imageryFunctions, emptyLabel: '待语境标注' },
+        { key: 'aestheticTones', label: '美学基调', codes: currentEntry.aestheticTones, emptyLabel: '未标注' },
       ]
     : [];
 
@@ -5596,7 +5603,7 @@ function FacetsSection({
         kicker="MULTI-FACET TAGS · 多维标签"
         icon={<ListTree size={20} />}
         title="一词多面，旧库也不退场"
-        description="七库是创作视角，不是互相排斥的抽屉。同一词可同时落在词性、客观领域、意象功能、美学基调与数值极性上；点击分布条可筛词，点“定位原文”可跳回对应段落。"
+        description="七库是创作视角，不是互相排斥的抽屉。同一个词可同时有多个词性、领域或美学基调；意象功能跟语境走，静态词库不预设；数值极性只统计已标定词次。点击分布条可筛词，点“定位原文”可跳回对应段落。"
       />
 
       <div className="facets-overview" aria-label="多维标签命中概览">
@@ -5639,7 +5646,11 @@ function FacetsSection({
                 role="tab"
                 aria-selected={browseDim === tab.key}
                 className={cn('facets-tab', browseDim === tab.key && 'is-active')}
-                onClick={() => setBrowseDim(tab.key)}
+                onClick={() => {
+                  setBrowseDim(tab.key);
+                  setFacetFilter(null);
+                  setSelectedWord(null);
+                }}
               >
                 {tab.label}
               </button>
@@ -5677,10 +5688,14 @@ function FacetsSection({
               })}
             </div>
           ) : (
-            <p className="report-inline-empty">这一维度暂无命中词。</p>
+            <p className="report-inline-empty">
+              {browseDim === 'imageryFunctions'
+                ? '意象功能是语境功能，静态词库不预设；本稿可在下方「语境候选」中结合原文复核，不在这里凭词形凑数。'
+                : '这一维度暂无命中词。'}
+            </p>
           )}
           <p className="report-panel__note">
-            每个词在单一维度内最多归一个值，不同维度互不排斥；各维度分母不同，不能跨维度相加为 100%。{facetFilter ? '再次点击已选标签可取消筛选。' : '点击任意分布条，可筛选下方词画像。'}
+            同一维度内一个词可有多个值（多词性、跨领域、多基调），不同维度也互不排斥；各维度分母不同，不能跨维度相加为 100%。{facetFilter ? '再次点击已选标签可取消筛选。' : '点击任意分布条，可筛选下方词画像。'}
           </p>
         </div>
 
@@ -5690,7 +5705,9 @@ function FacetsSection({
               <MiniKicker>NUMERIC POLARITY · 数值极性</MiniKicker>
               <h3 className="report-panel__title">把情绪浓度写成 −2 到 +2</h3>
             </div>
-            <span className="report-panel__count">计入命中 {fmtInt(basePolarity.rated)} 次</span>
+            <span className="report-panel__count">
+              已标定 {fmtInt(basePolarity.rated)} 次 · 未标注 {fmtInt(basePolarity.unrated ?? 0)} 次
+            </span>
           </div>
           <div className="facets-pol" aria-label="五级极性数值分布">
             {basePolarity.distribution.map((row) => (
@@ -5709,12 +5726,12 @@ function FacetsSection({
           <div className="facets-pol-summary">
             <div>
               <span>基础均值</span>
-              <strong>{basePolarity.rated > 0 ? basePolarity.average.toFixed(2) : '—'}</strong>
-              <small>基础值，未标记者按 0 计入</small>
+              <strong>{basePolarity.average != null ? basePolarity.average.toFixed(2) : '—'}</strong>
+              <small>仅按已标定词次计算；未标注 {fmtInt(basePolarity.unrated ?? 0)} 次不按 0 计入</small>
             </div>
             <div>
               <span>语境后有效均值</span>
-              <strong>{effectivePolarity.contextEnabled && basePolarity.rated > 0 ? effectivePolarity.average.toFixed(2) : '—'}</strong>
+              <strong>{effectivePolarity.contextEnabled && effectivePolarity.average != null ? effectivePolarity.average.toFixed(2) : '—'}</strong>
               <small>
                 {effectivePolarity.contextEnabled
                   ? `已调整 ${fmtInt(effectivePolarity.adjusted)} 处候选`
@@ -5725,9 +5742,9 @@ function FacetsSection({
           <p className="report-panel__note">
             {effectivePolarity.contextEnabled
               ? (effectivePolarity.adjusted > 0
-                  ? '有效均值在基础值上计入语境候选的修正；原始五级极性、各词命中与总分 / 结论不写回、不改分。'
+                  ? '有效均值在已标定基础值上计入语境候选的修正，未标定词次不参与；原始五级极性、各词命中与总分 / 结论不写回、不改分。'
                   : '语境分析已开启，本次没有候选需要调整；有效均值与基础均值相同；不写回五级极性、不改分。')
-              : '未开启 AI 语境分析：这里只做 −2…+2 的数值化读法，不改变原五级极性统计；可在工作台开启后重新审校。'}
+              : '未开启 AI 语境分析：这里只对已标定词次做 −2…+2 的数值化读法，未标注不按 0 计入，也不改变原五级极性统计；可在工作台开启后重新审校。'}
           </p>
         </div>
       </div>
@@ -5777,7 +5794,9 @@ function FacetsSection({
                     {CATEGORY_MAP[currentStat.category]?.label ?? currentStat.category} · 命中 {fmtInt(currentStat.count)} 次
                   </span>
                 </div>
-                <span className="facet-word-card__basis">极性依据：{currentEntry.polarityBasis}</span>
+                <span className="facet-word-card__basis">
+                  极性依据：{FACET_POLARITY_BASIS_LABEL[currentEntry.polarityBasis] ?? currentEntry.polarityBasis}
+                </span>
               </div>
               <div className="facet-profile">
                 {profileGroups.map((group) => (
@@ -5791,14 +5810,17 @@ function FacetsSection({
                           </span>
                         ))
                       ) : (
-                        <span className="facet-chip facet-chip--empty">未标注</span>
+                        <span className="facet-chip facet-chip--empty">{group.emptyLabel}</span>
                       )}
                     </span>
                   </div>
                 ))}
                 <div className="facet-profile__row">
                   <span className="facet-profile__label">数值极性</span>
-                  <span className="facet-profile__polarity" aria-label={`数值极性 ${currentEntry.polarityValue}`}>
+                  <span
+                    className="facet-profile__polarity"
+                    aria-label={`数值极性 ${currentEntry.polarityValue === null ? '未标注' : currentEntry.polarityValue}`}
+                  >
                     <span className="facet-polarity-scale" aria-hidden="true">
                       {FACET_POLARITY_NUMBER.map((item) => (
                         <span
@@ -5811,7 +5833,7 @@ function FacetsSection({
                     </span>
                     <strong>
                       {FACET_POLARITY_NUMBER.find((item) => item.value === currentEntry.polarityValue)?.label ??
-                        currentEntry.polarityValue}
+                        '未标注'}
                     </strong>
                   </span>
                 </div>
@@ -5819,7 +5841,9 @@ function FacetsSection({
             </div>
           )}
           <p className="report-panel__note">
-            词性为基于词形的启发式初标；客观领域、意象功能与美学基调是创作向的多标签，来自词形 / 图式与词库语义映射。数值极性优先沿用原五级极性，情感按情绪标签、意象与心理按词义精选值补齐，其余未标注按 0 计入；只作创作参考，不写回旧五级极性统计或评分。
+            词性为基于词形的启发式初标；客观领域只收可由词条确认的归属，无合适领域时留空（未标注）；领域子类只在有依据时标注，不做单字联想。美学基调是创作向的多标签，与数值极性互不推导。
+            数值极性只保留明确标定的词条（原五级极性、情绪标签或词义精选），其余为 null（未标注），不按 0 计入均值；只作创作参考，不写回旧五级极性统计或评分。
+            意象功能是语境功能，同一个词在不同上下文里可能变化；静态词库不预设，需结合原文复核。
           </p>
         </div>
 

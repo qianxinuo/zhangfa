@@ -22,7 +22,8 @@ import copy
 import re
 from typing import Any, Iterable, Mapping, Sequence
 
-SCHEMA_VERSION = "1.0.0"
+# 1.1.0：移除伪客观领域（心理与情绪 / 日常与通用），极性允许未标注（null）。
+SCHEMA_VERSION = "1.1.0"
 
 # ---------------------------------------------------------------------------
 # 维度元数据
@@ -116,16 +117,6 @@ DOMAIN_VALUES: tuple[dict[str, Any], ...] = (
             {"code": "daily", "label": "日常用品"},
         ),
     },
-    {
-        "code": "mind",
-        "label": "心理与情绪（扩展）",
-        "subdomains": (
-            {"code": "emotion_state", "label": "情绪"},
-            {"code": "psyche_state", "label": "心理状态"},
-            {"code": "cognition", "label": "认知"},
-        ),
-    },
-    {"code": "general", "label": "日常与通用（兜底）", "subdomains": ()},
 )
 
 IMAGERY_FUNCTION_VALUES: tuple[dict[str, str], ...] = (
@@ -183,7 +174,7 @@ _DIMENSION_DEFS: tuple[dict[str, Any], ...] = (
         "label": "客观领域",
         "kind": "multi",
         "scope": "word",
-        "description": "世界观与专有名词维度；一个词可同时属于多个领域（如「审判」宗教/社会）。",
+        "description": "客观世界与题材领域（社会、宗教、医疗、工业、自然、器物）；只收可由词条确认的归类，情绪、关系、通用评价等不强行放入，无合适领域时留空。",
         "values": tuple({"code": d["code"], "label": d["label"]} for d in DOMAIN_VALUES),
     },
     {
@@ -201,9 +192,9 @@ _DIMENSION_DEFS: tuple[dict[str, Any], ...] = (
     {
         "key": "imageryFunctions",
         "label": "意象功能",
-        "kind": "multi",
-        "scope": "word",
-        "description": "仅比喻意象库使用：客观陈述 / 隐喻象征 / 氛围渲染 / 核心意象。",
+        "kind": "context",
+        "scope": "context",
+        "description": "语境功能，不是词条的静态属性：同一个词可能此处是实物、彼处是隐喻。静态词库不预设，未结合实际语境复核前一律留空（未标注）。",
         "values": IMAGERY_FUNCTION_VALUES,
     },
     {
@@ -221,7 +212,7 @@ _DIMENSION_DEFS: tuple[dict[str, Any], ...] = (
         "scope": "word",
         "min": -2,
         "max": 2,
-        "description": "五级极性的数值化（-2…+2）；emotion/psyche/imagery 的基值由标签与精选词表补齐，不改旧 polarityCheck 与评分。",
+        "description": "五级极性的数值化（-2…+2）；仅明确标定的词条有值（原五级极性、情绪标签映射或词义精选），其余为 null（未标注）。均值只聚合已标定词条，未标记者不按 0 计入。",
         "values": POLARITY_VALUE_VALUES,
     },
     {
@@ -470,29 +461,7 @@ _SUBDOMAIN_WORDS: dict[str, set[str]] = {
         "假面 提灯 烛台 煤油灯 风铃 八音盒 香炉 念珠 木鱼 经卷 祭品 纱布 绷带 拐杖 "
         "轮椅 丧服 黑纱 法袍 王冠 盔甲 玉佩 香囊 戒指 眼镜 项链 面纱"
     ),
-    # 以下三个由 category/tag 自动补，不在此列词表。
-    "emotion_state": set(),
-    "psyche_state": set(),
-    "cognition": set(),
 }
-
-_CORE_WORDS = _w(
-    "深渊 血月 圣光 救赎 献祭 诅咒 王座 骸骨 骷髅 白骨 恶魔 撒旦 十字架 魔鬼 邪神 "
-    "原罪 审判 契约 梦魇 红玫瑰 黑猫 乌鸦 骨龙 鬼火 黑洞 死亡 黑暗 牢笼 骸骨"
-)
-_METAPHOR_WORDS = _w(
-    "荆棘 牢笼 锁链 镣铐 铁链 断头台 绞索 毒蛇 沼泽 泥沼 噩梦 坟墓 墓碑 棺木 废墟 "
-    "残垣 焦土 灰烬 瓦砾 阴影 暗影 蛛网 蛛丝 蛰针 假面 丧服 黑纱 残烛 枯枝 藤蔓 血泊 "
-    "鲜血 腐肉 丧尸 幽灵 亡魂 魔鬼 撒旦 邪神 诅咒 献祭 原罪 业障 瘴气"
-)
-_OBJECTIVE_WORDS = (
-    RELIGION_ARTIFACT
-    | GOTHIC_ARTIFACT
-    | DARK_ARTIFACT
-    | GOTHIC_NATURE
-    | DARK_NATURE
-    | _w("教堂 修道院 古刹 寺庙 禅院 祭坛 城堡 古堡 钟楼 墓园 坟墓 墓碑 棺木")
-)
 
 _TONE_WORDS: dict[str, set[str]] = {
     "dark": DARK_WORDS
@@ -552,6 +521,13 @@ _EMOTION_TONES: dict[str, tuple[str, ...]] = {
     "委屈": ("dark",),
     "矛盾/纠结": ("dark",),
     "麻木/空洞": ("dark", "decadent"),
+}
+
+# 意象按本身的风格标签取基调；没有风格标签时，只由显式标定的极性补充。
+# 未标注的极性不再兜底，因此也不会凭空带出 dark / warm 基调。
+_IMAGERY_TAG_TONES: dict[str, tuple[str, ...]] = {
+    "暗黑意象": ("dark",),
+    "哥特意象": ("dark", "gothic"),
 }
 
 _EMOTION_POLARITY: dict[str, int] = {
@@ -705,16 +681,6 @@ _PSYCHE_POLARITY_OVERRIDES: dict[str, int] = {
 _TONE_FOR_NON_EMOTION = {"dark": "dark", "warm": "warm"}
 
 
-# 用于自拟词的领域关键词推导（保守：只做正向识别，不覆盖已有精选映射）。
-_DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "industry": ("焊", "齿轮", "蒸汽", "流水线", "义体", "机械", "工厂", "引擎", "锅炉", "铁轨", "电路", "芯片"),
-    "medical": ("手术", "解剖", "病变", "血液", "基因", "细胞", "病房", "绷带", "伤口", "器官", "脉搏", "残肢"),
-    "society": ("革命", "起义", "帝国", "审判", "契约", "政治", "战争", "军团", "法庭", "律法", "税收", "议会", "王权"),
-    "religion": ("献祭", "洗礼", "圣", "神", "佛", "教", "祈祷", "诅咒", "祭", "魂", "灵", "鬼", "魔", "教堂", "修道院"),
-    "nature": ("月", "星", "雨", "雪", "风", "雾", "山", "河", "海", "树", "花", "草", "鸟", "鸦", "兽", "洞", "渊", "谷"),
-    "artifact": ("桌", "椅", "门", "窗", "船", "灯", "剑", "刀", "枪", "甲", "冠", "塔", "城", "墙", "桥", "杯", "镜", "面具", "法杖"),
-}
-
 _NEGATION_CHARS = "不没未别无莫"
 _SMILE_RE = re.compile(r"^地?(?:[，,、\s]*)(?:苦|轻|冷|微|淡|浅)?笑")
 
@@ -738,68 +704,52 @@ def _tag_of(entry: Mapping[str, Any]) -> str:
 
 
 def _subdomains_for(word: str, category: str, tag: str) -> set[str]:
+    """只从显式子领域词表收集，或由明确的客观场景标签补全。
+
+    不做单字关键词联想，也不把情绪 / 心理 / 氛围强行挂到客观领域下。
+    """
     subs: set[str] = set()
     for code, words in _SUBDOMAIN_WORDS.items():
         if word in words:
             subs.add(code)
-    if category == "emotion":
-        subs.add("emotion_state")
-    elif category == "psyche":
-        if tag in ("意志", "动机"):
-            subs.add("psyche_state")
-        elif tag in ("认知", "感知"):
-            subs.add("cognition")
-    elif category == "scene":
-        if tag == "氛围基调":
-            subs.add("emotion_state")
-        elif tag == "天象气候":
+    if category == "scene":
+        if tag == "天象气候":
             subs.add("astronomy")
         elif tag == "地理空间":
             subs.add("geography")
-        elif tag == "光线色彩" and word in _SUBDOMAIN_WORDS["astronomy"]:
-            subs.add("astronomy")
     elif category == "appearance":
         if tag == "服饰":
             subs.add("daily")
         elif tag == "伤残/特征":
             subs.add("pathology")
-    # 既有人造物 / 服饰：补 artifact 父领域由调用方根据子领域完成。
-    if category == "imagery" and not subs:
-        if tag == "宗教意象":
-            subs.add("ritual")
-        elif tag == "暗黑意象":
-            subs.add("emotion_state")
-        else:
-            subs.add("daily")
     return subs
 
 
-def _polarity_for(entry: Mapping[str, Any], category: str, tag: str, word: str) -> tuple[int, str]:
-    """返回 (polarityValue, basis)。basis ∈ lexicon / tag / curated / default。"""
+def _polarity_for(entry: Mapping[str, Any], category: str, tag: str, word: str) -> tuple[int | None, str]:
+    """返回 (polarityValue, basis)。
+
+    只有可追溯的明确标定才赋值：原词条 polarity（lexicon）、情绪标签映射（tag）、
+    词义精选表（curated）。没有标定就是 ``(None, "unrated")``，绝不默认成中性 0。
+    """
     if category in ("action", "expression", "appearance", "scene"):
         raw = entry.get("polarity")
         if raw in _POLARITY_VALUE:
             return _POLARITY_VALUE[raw], "lexicon"
-        return 0, "default"
+        return None, "unrated"
     if category == "emotion":
         if tag in _EMOTION_POLARITY:
             return _EMOTION_POLARITY[tag], "tag"
-        return 0, "default"
+        return None, "unrated"
     if category == "imagery":
         if word in _IMAGERY_POLARITY_OVERRIDES:
             return _IMAGERY_POLARITY_OVERRIDES[word], "curated"
-        if tag == "宗教意象":
-            return 0, "default"
-        if tag == "哥特意象":
-            return -1, "default"
-        if tag == "暗黑意象":
-            return -2, "default"
-        return 0, "default"
+        # 以前宗教 / 哥特 / 暗黑意象会兜底补 0 / -1 / -2；那不是明确标定，取消。
+        return None, "unrated"
     if category == "psyche":
         if word in _PSYCHE_POLARITY_OVERRIDES:
             return _PSYCHE_POLARITY_OVERRIDES[word], "curated"
-        return 0, "default"
-    return 0, "default"
+        return None, "unrated"
+    return None, "unrated"
 
 
 def derive_entry_facets(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -823,56 +773,33 @@ def derive_entry_facets(entry: Mapping[str, Any]) -> dict[str, Any]:
 
     description = [category] if category in {v["code"] for v in DESCRIPTION_VALUES} else []
 
-    # --- 领域：精选词表 + 类别缺省 + 子领域反推父领域 ---
+    # --- 客观领域：只收显式词表 / 明确的客观场景标签；无合适领域就留空 ---
     domains: set[str] = set()
     for code, words in DOMAIN_WORDS.items():
         if word in words:
             domains.add(code)
-    if category in ("emotion", "psyche", "expression"):
-        domains.add("mind")
     if category == "scene":
-        if tag in ("天象气候", "地理空间", "光线色彩", "声响环境"):
+        if tag in ("天象气候", "地理空间"):
             domains.add("nature")
-        elif tag == "时间节律":
-            domains.add("general")
     elif category == "appearance":
         if tag == "服饰":
             domains.add("artifact")
         elif tag == "伤残/特征":
             domains.add("medical")
-    elif category == "action":
-        domains.add("general")
     elif category == "imagery" and not domains:
-        domains.add({"宗教意象": "religion", "哥特意象": "artifact", "暗黑意象": "general"}.get(tag, "general"))
-
-    # 自拟词没有内置词表时，用关键词保守推导（只扩不缩）。
-    if not domains or domains == {"general"}:
-        for code, keywords in _DOMAIN_KEYWORDS.items():
-            if any(k in word for k in keywords):
-                domains.add(code)
+        if tag == "宗教意象":
+            domains.add("religion")
 
     subs = _subdomains_for(word, category, tag)
     for code in subs:
         parent = _SUBDOMAIN_PARENT.get(code)
         if parent:
             domains.add(parent)
-    if not domains:
-        domains.add("general")
     # 只保留合法领域。
     domains &= set(_DIMENSION_ORDER["domains"])
 
-    # --- 意象功能（仅 imagery） ---
-    if category == "imagery":
-        if word in _CORE_WORDS:
-            functions = ["core"]
-        elif word in _METAPHOR_WORDS:
-            functions = ["metaphor"]
-        elif word in _OBJECTIVE_WORDS:
-            functions = ["objective"]
-        else:
-            functions = ["atmosphere"]
-    else:
-        functions = []
+    # --- 意象功能：语境功能，不是词条属性。静态词库一律不预设（留空 = 未标注）。 ---
+    functions: list[str] = []
 
     # --- 数值极性与基调 ---
     polarity_value, basis = _polarity_for(entry, category, tag, word)
@@ -882,7 +809,9 @@ def derive_entry_facets(entry: Mapping[str, Any]) -> dict[str, Any]:
             tones.add(code)
     if category == "emotion":
         tones.update(_EMOTION_TONES.get(tag, ()))
-    else:
+    elif category == "imagery":
+        tones.update(_IMAGERY_TAG_TONES.get(tag, ()))
+    if category != "emotion" and polarity_value is not None:
         if polarity_value <= -1:
             tones.add("dark")
         elif polarity_value >= 1:
@@ -895,7 +824,7 @@ def derive_entry_facets(entry: Mapping[str, Any]) -> dict[str, Any]:
         "domainSubdomains": _ordered("domainSubdomains", subs),
         "imageryFunctions": _ordered("imageryFunctions", functions),
         "aestheticTones": _ordered("aestheticTones", tones),
-        "polarityValue": int(polarity_value),
+        "polarityValue": None if polarity_value is None else int(polarity_value),
         "polarityBasis": basis,
     }
 
@@ -953,8 +882,9 @@ def build_catalog(lexicon: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 code: int(polarity_counts.get(str(value), 0))
                 for value, code in ((-2, "strong_negative"), (-1, "weak_negative"), (0, "neutral"), (1, "weak_positive"), (2, "strong_positive"))
             },
-            "average": round(polarity_sum / polarity_total, 3) if polarity_total else 0.0,
+            "average": round(polarity_sum / polarity_total, 3) if polarity_total else None,
             "rated": polarity_total,
+            "unrated": len(entries) - polarity_total,
         },
     }
     return {
@@ -1299,7 +1229,7 @@ def _context_candidate(
     paragraph_text: str,
     paragraph_index: int,
     mark: Mapping[str, Any],
-    base_value: int,
+    base_value: int | None,
 ) -> dict[str, Any] | None:
     word = str(mark.get("word") or "")
     try:
@@ -1318,8 +1248,8 @@ def _context_candidate(
     neg_example = str(mark.get("contextNegative") or "")
     sim_p = _text_similarity(clause, pos_example, word) if pos_example else 0.0
     sim_n = _text_similarity(clause, neg_example, word) if neg_example else 0.0
-    # 只修正已经带极性的词：中性词从语境「无中生有」的误报率太高，不自动给候选。
-    if base_value == 0:
+    # 只修正已经有明确非零极性的词：未标注（None）和中性词都不从语境「无中生有」。
+    if base_value is None or base_value == 0:
         return None
     if base_value > 0:
         opposite_cues, same_cues = neg_cues, pos_cues
@@ -1400,12 +1330,14 @@ def context_analysis(
                 if not entry:
                     continue
                 facet = entry["facets"]
-                base_value = int(facet.get("polarityValue", 0))
+                raw_value = facet.get("polarityValue")
+                if isinstance(raw_value, bool) or not isinstance(raw_value, int):
+                    continue
                 key = (p_index, int(mark.get("start", 0)), int(mark.get("end", 0)), word)
                 if key in seen:
                     continue
                 seen.add(key)
-                item = _context_candidate(text, p_index, mark, base_value)
+                item = _context_candidate(text, p_index, mark, raw_value)
                 if item is not None:
                     candidates.append(item)
     candidates.sort(key=lambda item: (item["paragraphIndex"], item["start"], item["word"]))
@@ -1522,6 +1454,7 @@ def build_report_facets(
     effective_dist = dict(polarity_dist)
     polarity_sum = 0
     polarity_rated = 0
+    polarity_unrated = 0
     effective_sum = 0
     adjusted = 0
     for p_index, mark in indexed_marks:
@@ -1529,7 +1462,12 @@ def build_report_facets(
         entry = entries_by_word.get(word)
         if not entry:
             continue
-        value = int(entry["facets"].get("polarityValue", 0))
+        raw_value = entry["facets"].get("polarityValue")
+        if isinstance(raw_value, bool) or not isinstance(raw_value, int) or not -2 <= raw_value <= 2:
+            # 未标注不是 0：不计入分布、均值或语境候选的分母。
+            polarity_unrated += 1
+            continue
+        value = raw_value
         polarity_sum += value
         polarity_rated += 1
         key = "strong_positive" if value == 2 else "weak_positive" if value == 1 else "neutral" if value == 0 else "weak_negative" if value == -1 else "strong_negative"
@@ -1570,8 +1508,9 @@ def build_report_facets(
                 }
                 for code in ("strong_negative", "weak_negative", "neutral", "weak_positive", "strong_positive")
             ],
-            "average": round(polarity_sum / polarity_rated, 2) if polarity_rated else 0.0,
+            "average": round(polarity_sum / polarity_rated, 2) if polarity_rated else None,
             "rated": polarity_rated,
+            "unrated": polarity_unrated,
             "effective": {
                 "distribution": [
                     {
@@ -1582,7 +1521,7 @@ def build_report_facets(
                     }
                     for code in ("strong_negative", "weak_negative", "neutral", "weak_positive", "strong_positive")
                 ],
-                "average": round(effective_sum / polarity_rated, 2) if polarity_rated else 0.0,
+                "average": round(effective_sum / polarity_rated, 2) if polarity_rated else None,
                 "adjusted": adjusted,
                 "contextEnabled": bool(context.get("enabled")),
             },
@@ -1602,7 +1541,8 @@ def build_report_facets(
         "phrases": phrases,
         "context": context,
         "note": (
-            "多维标签为分析层派生结果：同一词可同时具备词性、描写对象、客观领域、意象功能、美学基调与数值极性；"
-            "与旧七库 / 五级极性 / 评分并行，不改变旧报告口径。语境修正与短语结构均需人工复核。"
+            "多维标签为分析层派生结果：同一词可同时具备词性、描写对象、客观领域、美学基调与数值极性；"
+            "意象功能必须结合语境判定，静态词库不预设。未标注的极性为 null，不按 0 计入均值。"
+            "与旧七库 / 五级极性 / 评分并行，不改变旧报告口径；语境修正与短语结构均需人工复核。"
         ),
     }
