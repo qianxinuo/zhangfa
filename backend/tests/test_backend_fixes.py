@@ -1866,7 +1866,7 @@ class BootstrapEngineVersionTests(_BaseFixCase):
         self.assertEqual(meta["engineVersion"], ENGINE_VERSION, "meta.engineVersion 取评分引擎版本")
         self.assertEqual(meta["engineVersion"], engine_module.ENGINE_VERSION)
         self.assertEqual(meta["dataDir"], str(self.data_dir.resolve()))
-        self.assertEqual(set(boot.keys()), {"project", "lexicon", "reports", "meta", "revision"})
+        self.assertEqual(set(boot.keys()), {"project", "lexicon", "reports", "meta", "revision", "facets"})
         self.assertNotIn("engineVersion", boot, "engineVersion 只在 meta 中，bootstrap 顶层结构不变")
         # /api/health 保持原契约（不新增 engineVersion；版本仍跟 APP_VERSION）
         health, _hdrs = self.call("GET", "/api/health")

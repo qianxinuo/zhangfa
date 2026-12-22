@@ -566,7 +566,7 @@ class ServerTestCase(unittest.TestCase):
     def test_bootstrap_seeded_from_samples(self):
         data, hdrs = self.call("GET", "/api/bootstrap")
         self.assertEqual(hdrs.get("cache-control"), "no-store")
-        self.assertEqual(set(data.keys()), {"project", "lexicon", "reports", "meta", "revision"})
+        self.assertEqual(set(data.keys()), {"project", "lexicon", "reports", "meta", "revision", "facets"})
         self.assertEqual(data["revision"], 0, "全新数据的 revision 从 0 开始")
         self.assertEqual(hdrs.get("etag"), '"0"', "bootstrap 同时给 ETag: \"<revision>\"")
         project = data["project"]

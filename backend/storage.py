@@ -735,6 +735,22 @@ def validate_project(payload: Any) -> dict:
             sentence_diversity["maxRepeat"], sentence_diversity["windowSize"] - 1
         )
 
+    # 多维标签分析选项（v5）：缺省关闭 AI 语境分析。只接受布尔值，不联网、不调用外部模型。
+    raw_analysis = payload.get("analysisOptions", _MISSING)
+    if raw_analysis is _MISSING or raw_analysis is None:
+        raw_analysis = {}
+    if not isinstance(raw_analysis, dict):
+        raise ProjectFieldError("多维标签分析选项（analysisOptions）必须为对象")
+    unknown_analysis = sorted(set(raw_analysis) - {"contextAi"})
+    if unknown_analysis:
+        raise ProjectFieldError(f"多维标签分析选项（analysisOptions）含未知字段：{'、'.join(unknown_analysis)}")
+    analysis_options = {
+        "contextAi": _coerce_v2_bool(
+            raw_analysis.get("contextAi", False),
+            "AI 语境分析开关（analysisOptions.contextAi）",
+        )
+    }
+
     # repetition（v2）：缺省整段补默认；提供时严格校验类型/范围（422），不做静默夹紧
     raw_repetition = payload.get("repetition", _MISSING)
     if raw_repetition is _MISSING:
@@ -777,6 +793,7 @@ def validate_project(payload: Any) -> dict:
         "repetition": repetition,
         "rules": rules,
         "sentenceDiversity": sentence_diversity,
+        "analysisOptions": analysis_options,
     }
 
 
@@ -793,6 +810,7 @@ _PROJECT_SALVAGE_ORDER = (
     "rules",
     "repetition",
     "sentenceDiversity",
+    "analysisOptions",
     "sentimentRequirement",
     "polarityRequirement",
     "characters",
@@ -2315,11 +2333,16 @@ class Storage:
             lexicon = state["lexicon"]
             reports = state["reports"]
             revision = int(state.get("revision", 0))
+        from backend import facets  # noqa: PLC0415 - 延迟导入，避免导入期循环依赖
+
+        # 多维标签目录与旧 lexicon 并行返回：旧字段原样保留，前端按稳定 id 关联。
+        facet_catalog = facets.build_catalog(lexicon)
         return {
             "project": copy.deepcopy(project),
             "lexicon": copy.deepcopy(lexicon),
             "reports": self._summaries(reports),
             "revision": revision,
+            "facets": facet_catalog,
             "meta": {
                 "dataDir": str(self.data_dir),
                 "lexiconCount": len(lexicon),
