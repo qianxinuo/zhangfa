@@ -163,7 +163,14 @@ export interface Project {
   polarityRequirement: PolarityRequirement;
   repetition: RepetitionRequirement;
   sentenceDiversity: SentenceDiversityRequirement;
+  /** v5：多维标签分析选项。旧项目缺省时按关闭处理。 */
+  analysisOptions?: AnalysisOptions;
   updatedAt?: string;
+}
+
+export interface AnalysisOptions {
+  /** “AI 语境分析”开关；实现为离线本地规则候选，不调用外部模型，也不改旧评分。 */
+  contextAi: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -607,7 +614,157 @@ export interface Report {
   suggestions: string[];
   aiPrompt: string;
   markdown: string;
+  /** v5：多维标签报告层。旧报告没有该字段，界面按“未生成”处理。 */
+  facets?: FacetReport | null;
   meta: { engine: string; version: string; methodNote: string };
+}
+
+/* ------------------------------------------------------------------ */
+/* v5 多维标签（Facets）                                                */
+/* ------------------------------------------------------------------ */
+
+export type FacetDimensionKey =
+  | 'pos'
+  | 'descriptionObjects'
+  | 'domains'
+  | 'domainSubdomains'
+  | 'imageryFunctions'
+  | 'aestheticTones'
+  | 'polarityValue'
+  | 'phraseStructures';
+
+export interface FacetValueDef {
+  code: string;
+  label: string;
+  group?: string;
+}
+
+export interface FacetDimensionDef {
+  key: FacetDimensionKey;
+  label: string;
+  kind: string;
+  scope: string;
+  description: string;
+  values: FacetValueDef[];
+}
+
+export interface FacetVector {
+  pos: string[];
+  descriptionObjects: string[];
+  domains: string[];
+  domainSubdomains: string[];
+  imageryFunctions: string[];
+  aestheticTones: string[];
+  polarityValue: number;
+  polarityBasis: string;
+}
+
+export interface FacetEntry extends FacetVector {
+  word: string;
+  category: EntryCategory;
+}
+
+export interface FacetCatalog {
+  schemaVersion: string;
+  dimensions: FacetDimensionDef[];
+  entries: Record<string, FacetEntry>;
+  stats: {
+    entryCount: number;
+    values: Record<string, Record<string, number>>;
+  };
+}
+
+export interface FacetStatRow {
+  code: string;
+  label: string;
+  count: number;
+  share?: number;
+}
+
+export interface FacetPolarityDistributionRow {
+  code: Polarity;
+  label: string;
+  value: number;
+  count: number;
+}
+
+export interface FacetContextItem {
+  word: string;
+  category: EntryCategory;
+  label: string;
+  paragraphIndex: number;
+  start: number;
+  end: number;
+  clause: string;
+  baseValue: number;
+  suggestedValue: number;
+  suggestedLabel: string;
+  delta: number;
+  direction: string;
+  basis: string;
+  positiveCues: string[];
+  negativeCues: string[];
+  exampleSimilarity?: { positive?: number; negative?: number };
+  contrast?: boolean;
+  confidence: number;
+  reviewRequired: boolean;
+}
+
+export interface FacetPhraseItem {
+  start: number;
+  end: number;
+  text: string;
+  kind: string;
+  label: string;
+  paragraphIndex: number;
+  sentenceIndex?: number;
+  confidence: number;
+  rule: string;
+  needsReview: boolean;
+}
+
+export interface FacetReport {
+  schemaVersion: string;
+  dimensions: FacetDimensionDef[];
+  words: Record<string, { count: number; category: EntryCategory; facets: FacetVector }>;
+  summary: {
+    markCount: number;
+    uniqueWords: number;
+    pos: FacetStatRow[];
+    descriptionObjects: FacetStatRow[];
+    domains: FacetStatRow[];
+    domainSubdomains: FacetStatRow[];
+    imageryFunctions: FacetStatRow[];
+    aestheticTones: FacetStatRow[];
+    polarity: {
+      distribution: FacetPolarityDistributionRow[];
+      average: number;
+      rated: number;
+      effective: {
+        distribution: FacetPolarityDistributionRow[];
+        average: number;
+        adjusted: number;
+        contextEnabled: boolean;
+      };
+    };
+  };
+  phrases: {
+    note: string;
+    total: number;
+    counts: { code: string; label: string; count: number }[];
+    items: FacetPhraseItem[];
+    truncated?: boolean;
+  };
+  context: {
+    enabled: boolean;
+    mode: string;
+    methodNote: string;
+    candidateCount: number;
+    appliedCount: number;
+    items: FacetContextItem[];
+    truncated?: boolean;
+  };
+  note: string;
 }
 
 export interface ReportSummary {
@@ -627,6 +784,8 @@ export interface BootstrapData {
   project: Project;
   lexicon: LexiconEntry[];
   reports: ReportSummary[];
+  /** v5：内置词库的可枚举多维标签目录（旧服务可能无此字段）。 */
+  facets?: FacetCatalog;
   meta: {
     dataDir: string;
     lexiconCount: number;
