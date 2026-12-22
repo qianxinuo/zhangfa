@@ -1113,6 +1113,7 @@ export default function Workbench() {
     [project.sentenceDiversity],
   );
   const diversityRepeatBound = Math.min(DIVERSITY_REPEAT_MAX, sentenceDiversity.windowSize - 1);
+  const contextAiEnabled = project.analysisOptions?.contextAi === true;
 
   const sentimentActiveKeys = SENTIMENT_ROWS.filter((key) => sentimentRequirement.enabled[key]);
   const sentimentActiveCount = sentimentActiveKeys.length;
@@ -1448,6 +1449,21 @@ export default function Workbench() {
 
   const handleDiversityMaxRepeat = (value: number) => {
     updateProject((prev) => transitionSentenceDiversityMaxRepeat(prev, value));
+  };
+
+  const handleContextAiToggle = (enabled: boolean) => {
+    updateProject((prev) => ({
+      ...prev,
+      analysisOptions: {
+        ...(prev.analysisOptions ?? { contextAi: false }),
+        contextAi: enabled,
+      },
+    }));
+    toast(
+      enabled
+        ? '已开启「AI 语境分析」：审校时会给出本地规则候选，不改旧评分与五级极性。'
+        : '已关闭「AI 语境分析」：审校只使用词库的基础极性。',
+    );
   };
 
   const menuCharacter = characterMenu
@@ -3100,6 +3116,78 @@ export default function Workbench() {
                     {sentenceDiversity.maxRepeat} 次，并禁用滑条；重新开启后按原值生效。
                   </p>
                 )}
+              </div>
+            </section>
+
+            {/* 08 多维标签与语境分析 */}
+            <section className="wb-block wb-block--facets" aria-labelledby="wb-block-facets">
+              <header className="wb-block__head">
+                <div className="wb-block__title-wrap">
+                  <span className="wb-block__no num" aria-hidden="true">
+                    08
+                  </span>
+                  <div>
+                    <h3 id="wb-block-facets" className="wb-block__title">
+                      多维标签与语境分析
+                    </h3>
+                    <p className="wb-block__hint">
+                      同一个词可以同时是“情感 / 悲伤”“宗教与神学”“暗黑”，不再被锁死在单一树状分类里。
+                    </p>
+                  </div>
+                </div>
+              </header>
+
+              <div
+                id="wb-analysis-options"
+                className={cn('wb-div', !contextAiEnabled && 'is-off')}
+                data-context-ai={contextAiEnabled ? 'true' : 'false'}
+              >
+                <div className="wb-div__row">
+                  <div className="wb-div__text">
+                    <div className="wb-div__title-line">
+                      <span className="wb-div__label">AI 语境分析（本地候选）</span>
+                      <span className="wb-div__badge">离线 · 不改评分</span>
+                      {!contextAiEnabled && (
+                        <span className="wb-div__badge wb-div__badge--off">未启用</span>
+                      )}
+                    </div>
+                    <p className="wb-div__desc">
+                      开启后，审校会按分句观察转折、自嘲和正负线索，为情绪词给出“基础极性 → 语境建议极性”，并单独标为候选，供人工复核。它不调用外部大模型，也不会改写旧五级极性、下划线、命中数或 100 分制评分。
+                    </p>
+                    <p className="wb-div__example">
+                      例：「他绝望地笑了笑。」中，绝望基础为 −2，转折线索可能把它修正为 −1；报告会写明是候选，而非既定结论。
+                    </p>
+                  </div>
+                  <Switch
+                    checked={contextAiEnabled}
+                    onChange={handleContextAiToggle}
+                    label="AI 语境分析开关"
+                    size="sm"
+                  />
+                </div>
+
+                <p className="wb-div__summary" aria-live="polite">
+                  {contextAiEnabled
+                    ? '已开启：仅影响多维标签报告的“语境候选”与数值极性参考；原七库标签、五级极性与评分逻辑保持不变。'
+                    : '未启用：只呈现词库基础极性。开启后需重新审校才会生成语境候选。'}
+                </p>
+              </div>
+
+              <div className="wb-div" style={{ marginTop: 10 }}>
+                <div className="wb-div__row">
+                  <div className="wb-div__text">
+                    <div className="wb-div__title-line">
+                      <span className="wb-div__label">多维标签（始终开启）</span>
+                      <span className="wb-div__badge">面向展示</span>
+                    </div>
+                    <p className="wb-div__desc">
+                      每个词同时带有词性与结构、描写对象、客观领域、意象功能、美学基调和数值极性（−2…+2）。旧七库与“创作视角”保留不变，作为前端入口；多维标签在报告与词库中提供另一层看法。
+                    </p>
+                    <p className="wb-div__example">
+                      例：「绝望」＝ 形容词 / 情感 / 心理状态 / 暗黑 / 强负 −2；「献祭」＝ 动词 / 动作 / 宗教与神学 / 意象 / 哥特 / 弱负 −1。
+                    </p>
+                  </div>
+                </div>
               </div>
             </section>
 
