@@ -12,6 +12,7 @@ import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { api, ApiError } from './api';
 import type {
   BootstrapData,
+  FacetCatalog,
   LexiconEntry,
   Project,
   Report,
@@ -49,6 +50,8 @@ interface AppContextValue {
   project: Project;
   updateProject: (updater: Project | ((prev: Project) => Project)) => void;
   lexicon: LexiconEntry[];
+  /** v5：内置词库的多维标签目录；旧后端没有该字段时为 null。 */
+  facetCatalog: FacetCatalog | null;
   commitLexicon: (entries: LexiconEntry[], successMessage?: string) => Promise<boolean>;
   resetLexicon: () => Promise<boolean>;
   reports: ReportSummary[];
@@ -103,6 +106,7 @@ const EMPTY_PROJECT: Project = {
     windowSize: 5,
     maxRepeat: 2,
   },
+  analysisOptions: { contextAi: false },
 };
 
 const VIEW_KEY = 'zhangfa:lastView';
@@ -147,6 +151,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [view, setView] = useState<AppView>('workbench');
   const [project, setProject] = useState<Project>(EMPTY_PROJECT);
   const [lexicon, setLexicon] = useState<LexiconEntry[]>([]);
+  const [facetCatalog, setFacetCatalog] = useState<FacetCatalog | null>(null);
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [activeReport, setActiveReport] = useState<Report | null>(null);
   const [meta, setMeta] = useState<BootstrapData['meta'] | null>(null);
@@ -262,6 +267,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       reportsRef.current = data.reports;
       setProject(data.project);
       setLexicon(data.lexicon);
+      setFacetCatalog(data.facets ?? null);
       setReports(data.reports);
       setMeta(data.meta);
 
@@ -414,6 +420,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('pagehide', flush);
   }, []);
 
+  /**
+   * 词库保存/恢复后刷新多维标签目录。bootstrap 只读，不推进 revision；
+   * 即使刷新失败也保留上一份目录，不阻断词库写入本身。
+   */
+  const refreshFacetCatalog = useCallback(async (): Promise<void> => {
+    try {
+      const data = await api.bootstrap();
+      setFacetCatalog(data.facets ?? null);
+    } catch {
+      /* 保留旧目录；下次 bootstrap 或重试词库操作时会再刷新。 */
+    }
+  }, []);
+
   const commitLexicon = useCallback(async (
     entries: LexiconEntry[],
     successMessage?: string,
@@ -424,6 +443,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const result = await enqueueMutation((revision) => api.saveLexicon(entries, revision));
       lexiconRef.current = result.lexicon;
       setLexicon(result.lexicon);
+      await refreshFacetCatalog();
       if (successMessage) toast(successMessage, { tone: 'success' });
       return true;
     } catch (error) {
@@ -432,20 +452,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!isRevisionConflict(error)) toast(errorMessage(error), { tone: 'error' });
       return false;
     }
-  }, [enqueueMutation, toast]);
+  }, [enqueueMutation, refreshFacetCatalog, toast]);
 
   const resetLexicon = useCallback(async (): Promise<boolean> => {
     try {
       const result = await enqueueMutation((revision) => api.resetLexicon(revision));
       lexiconRef.current = result.lexicon;
       setLexicon(result.lexicon);
+      await refreshFacetCatalog();
       toast('已恢复内置词库，自定义改动已清除。', { tone: 'success' });
       return true;
     } catch (error) {
       if (!isRevisionConflict(error)) toast(errorMessage(error), { tone: 'error' });
       return false;
     }
-  }, [enqueueMutation, toast]);
+  }, [enqueueMutation, refreshFacetCatalog, toast]);
 
   const refreshReports = useCallback(async (): Promise<void> => {
     try {
@@ -561,6 +582,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     project,
     updateProject,
     lexicon,
+    facetCatalog,
     commitLexicon,
     resetLexicon,
     reports,
@@ -581,6 +603,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     meta,
   }), [
     view, navigate, project, updateProject, lexicon, commitLexicon, resetLexicon,
+    facetCatalog,
     reports, activeReport, openReport, runCheck, refreshReports, deleteReport,
     deleteReports, loadDemo, toast, dismissToast, toasts, saveState, loading, loadError, reload, meta,
   ]);
