@@ -51,7 +51,7 @@
 - **工作台（原七区 + 语境开关）**：主要对话人物、叙事要素配比、角色与场景倾向、词性占比、行文规矩、用词复用、句式多样性；v1.3.0 新增 08「多维标签与语境分析」开关（默认关闭，本地规则候选）。
 - **十区报告**：总评、配比对照、语言校验、角色与场景倾向、角色与规则、标签与极性、多维标签、标注正文、问题与建议、AI 提示词。
 - **六项语言校验**：词性占比、单类词频占比、单词重复次数、欧化句式、角色与场景倾向、句式多样性（含句首锚点）。
-- **词库与七维本体（v1.6.0 Taxonomy 2.0）**：保留 **3,105 条**旧内置词作为检索底表（4.4.0），另编入 32 条本项目编辑词。旧七库只作历史兼容，不再主导词库页或标注；受控词表唯一数据源为 `backend/taxonomy_registry.json`，`backend/taxonomy.py` 只加载、校验和查询词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性七个维度的 175 个值。新增/停用标签走带版本与审计历史的治理 API／CLI，无需改源码枚举；当前是文件治理，不是在线编辑后台。词条以多值受控代码保存于 `backend/taxonomy_annotations.json`，同级 OR、跨维 AND，客观领域→细分按父级级联；数值极性 −3…+3 与未标注默认均不选中，`null` 不按 0 计。**本版是本体迁移初标：3,096/3,137 条为 `medium` 置信，只有 17 个旧词显式覆写，未完成全量逐词人工终审，且 `mind` 等新桶仍过大；详见 [v1.6.0 报告 §3、§6](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#3-全量重标的实际做法与前后对照)。** 旧 v1.3.0 八维 Facets 口径已被取代。
+- **词库与七维本体（v1.6.0 Taxonomy 2.0）**：保留 **3,105 条**旧内置词作为检索底表（4.4.0），另编入 32 条本项目编辑词。旧七库只作历史兼容，不再主导词库页或标注；受控词表唯一数据源为 `backend/taxonomy_registry.json`，`backend/taxonomy.py` 只加载、校验和查询词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性七个维度的 175 个值。新增/停用标签走带版本与审计历史的治理 API／CLI，无需改源码枚举；当前是文件治理，不是在线编辑后台。词条以多值受控代码保存于 `backend/taxonomy_annotations.json`，同级 OR、跨维 AND，客观领域→细分按父级级联；数值极性 −3…+3 与未标注默认均不选中，`null` 不按 0 计。**本版仍是本体迁移基线：3,137 条中 2,549 条为 `provisional` 机器初标、476 条极性未标、48 条语境依赖；已逐词复核 37 条，另 27 个量词性短语经复核标为不适用（不再强填语义维），仍有 3,066 条为 `medium` 置信，`mind` 等新桶也仍过大；详见 [v1.6.0 报告 §3、§6](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#3-全量重标的实际做法与前后对照)。** 旧 v1.3.0 八维 Facets 口径已被取代。
 
 它离线运行在 `127.0.0.1`，不登录、不联网、不上传稿件；数据只写在本机数据目录。**AI 只是可选的最后一步**：报告里会生成一段包含规则、命中与问题位置的提示词，由你主动复制给任意外部 AI。
 
@@ -69,7 +69,7 @@
 - **报告可追溯**：每条问题附原文摘句、段落定位与依据；逐词五级极性可在「标注正文」中查看；可从问题跳回正文；配比对照同时显示「归属区覆盖字数」与真正的词库命中字数 `hitWordChars`（旧报告缺此字段时省略并在报告内说明）。
 - **历史与撤回**：最多保留 30 份报告；支持多选批量删除与 8 秒内撤销，过期或离页后彻底删除；词库删除有二次确认，确认后 15 秒内可撤销。
 - **带走结果**：导出 Markdown / JSON、打印，或复制 10 区中的 AI 提示词再接给外部工具；v1.3.0 在提示词新增「五之二、多维标签与创作约束（Facets）」，并把实线（正面极性，不是偏正短语）与对话语气计数写成约束说明。迁移只增不覆盖，旧报告仍可打开（缺的新区块显示空态）；v4.0.0 旧报告保留原分并显示「旧规则生成 · 评分仅供参考 · 建议重新审校」，不自动重算。
-- **完整验证与边界**：v1.6.0 后端全量 **351** 项单测（十二套件，3 项可选语料复核默认 skip，`OK`）。新增 `test_taxonomy_v16` 11 项覆盖七维受控值、父子约束、回归样例、版本联动与报告集成，`test_taxonomy_registry` 4 项覆盖数据化受控词表的增改审计、停用恢复、非法输入拒绝与独立进程读取；旧 `test_facets.py` 的八维关键词旧口径已由它正式取代。前端 TypeScript/Vite 构建通过；最终 SFX 的真实 HTTP 冒烟与两 EXE `--version` 通过（首次打包漏带 `taxonomy_annotations.json` 的 500 已修复并复验；治理更新后再次打包，补入 `taxonomy_registry.json`）。**尚无 v1.6.0 自动化浏览器交互验收，也无全量逐词人工复核；详见 [v1.6.0 报告 §5–§6](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#5-验证与发布)。** v1.5.0 及更早的历史验收仍见各自版本报告。
+- **完整验证与边界**：v1.6.0 后端全量 **354** 项单测（十二套件，3 项可选语料复核默认 skip，`OK`）。新增 `test_taxonomy_v16` 14 项覆盖七维受控值、父子约束、回归样例、版本联动、复核状态与空值语义、报告集成，`test_taxonomy_registry` 4 项覆盖数据化受控词表的增改审计、停用恢复、非法输入拒绝与独立进程读取；旧 `test_facets.py` 的八维关键词旧口径已由它正式取代。前端 TypeScript/Vite 构建通过；最终 SFX 的真实 HTTP 冒烟与两 EXE `--version` 通过（首次打包漏带 `taxonomy_annotations.json` 的 500 已修复并复验；治理更新后再次打包，补入 `taxonomy_registry.json`）。**尚无 v1.6.0 自动化浏览器交互验收，也无全量逐词人工复核；详见 [v1.6.0 报告 §5–§6](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#5-验证与发布)。** v1.5.0 及更早的历史验收仍见各自版本报告。
 
 ## 界面预览
 
@@ -109,14 +109,14 @@
 | 前端 | React 18 + TypeScript 5.7 + Vite 6 + lucide-react（构建产物 `web/dist/` 由构建生成，不入库） |
 | 桌面壳 | PyInstaller onefile / onedir + C# 自解压启动器（.NET Framework `csc.exe`）；Edge `--app` 应用窗口 |
 | 存储 | `<数据目录>/state.json`（原子写）+ `exports/`；无数据库、无账号、无遥测 |
-| 测试 | Python `unittest`（351 项，十二套件，3 项可选语料复核默认 skip）；旧版 Playwright 验收脚本与证据不随仓库分发，v1.6.0 尚未重跑浏览器验收 |
+| 测试 | Python `unittest`（354 项，十二套件，3 项可选语料复核默认 skip）；旧版 Playwright 验收脚本与证据不随仓库分发，v1.6.0 尚未重跑浏览器验收 |
 | 发布 | Windows 10/11 x64；`build.ps1` 一键完成前端 → PyInstaller → SFX → 冒烟 |
 
 ## 安装方式
 
 ### 方式一：Windows 发布包（推荐）
 
-> **v1.6.0 说明**：本版重新打包 `release\章法.exe`（SFX，10,274,816 字节，SHA-256 `A2BDC192D354014E354216FEAE9A97951E1A876AD25E248951D518D85E98DA30`）与 `release\章法-pyinstaller.exe`（10,093,418 字节，SHA-256 `BB75E4C9A6AE37C144E13FAC856AF99D87FDB9CBA2F5D0728CFCD2207AD5A88E`），并生成 `章法-v1.6.0-win64.zip`（GitHub Release 资产名 `zhangfa-v1.6.0-win64.zip`）；两件均通过 `--version`，SFX 通过健康检查与审校冒烟，完整哈希见根 `SHA256SUMS.txt` 与 [v1.6.0 报告 §5–§7](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#5-验证与发布)。本次治理更新还随两件 EXE 打包 `taxonomy_registry.json`，SFX 真实 HTTP 冒烟 `/api/health`、`/api/bootstrap`、`/api/check`、`/api/export` 全通过。旧 v1.5.0 及更早的发布 zip 保留为历史副本，不含本版七维本体与新词库页。**v1.6.0 是 Taxonomy 2.0 迁移基线：自动初标与语义验收边界见报告 §6。**
+> **v1.6.0 说明**：本版最终重新打包 `release\章法.exe`（SFX，10,276,352 字节，SHA-256 `C9F303A8134C4B14421A9CC5E4B363EEFA16BF5802C6F6F256A0393B6B65BED3`）与 `release\章法-pyinstaller.exe`（10,094,732 字节，SHA-256 `17ABAFD6131B6BBE8B39BCC3A186F14A8D6BF6AE63BA27FCB36B56B602CAFF5F`），并生成 `章法-v1.6.0-win64.zip`（GitHub Release 资产名 `zhangfa-v1.6.0-win64.zip`）；两件均通过 `--version`，SFX 通过健康检查与审校冒烟，完整哈希见根 `SHA256SUMS.txt` 与 [v1.6.0 报告 §5–§7](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#5-验证与发布)。本次治理更新与复核补记随两件 EXE 打包 `taxonomy_registry.json` 与更新后的 `taxonomy_annotations.json`，SFX 真实 HTTP 冒烟 `/api/health`、`/api/bootstrap`、`/api/check`、`/api/export` 全通过。旧 v1.5.0 及更早的发布 zip 保留为历史副本，不含本版七维本体与新词库页。**v1.6.0 是 Taxonomy 2.0 迁移基线：自动初标与语义验收边界见报告 §6。**
 
 **要求**：Windows 10/11 x64；建议安装 Microsoft Edge（找不到时会回退到系统默认浏览器）。
 
@@ -166,7 +166,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_engine_w3w4 backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 backend.tests.test_lexicon_v42 backend.tests.test_lexicon_v43 backend.tests.test_lexicon_v44 backend.tests.test_taxonomy_v16 backend.tests.test_taxonomy_registry -v
 ```
 
-当前十二个套件共 **351** 项（v1.6.0 用 `test_taxonomy_v16` 11 项替代原 `test_facets` 20 项，并增加 `test_taxonomy_registry` 4 项；其余套件沿用）。其中 3 项是可选的语料出处复核：把环境变量 `ZHANGFA_CORPUS_DIR` 指向与 v4 采词时一致的 28 篇本地语料副本才启用；未设置或本地语料副本已被编辑（篇数 / 字数口径变化）时自动 skip，其余测试可在任意克隆中直接运行。
+当前十二个套件共 **354** 项（v1.6.0 用 `test_taxonomy_v16` 14 项替代原 `test_facets` 20 项，并增加 `test_taxonomy_registry` 4 项；其余套件沿用）。其中 3 项是可选的语料出处复核：把环境变量 `ZHANGFA_CORPUS_DIR` 指向与 v4 采词时一致的 28 篇本地语料副本才启用；未设置或本地语料副本已被编辑（篇数 / 字数口径变化）时自动 skip，其余测试可在任意克隆中直接运行。
 
 ## API 配置说明
 
@@ -329,7 +329,7 @@ zhangfa/
 - **单机单用户与并发**：v1.0.1 起同一数据目录有跨进程独占锁、同一端口不可双绑；仍不支持多人协作编辑。revision 冲突时界面提示「保存冲突 · 重新载入」，不会自动合并两份稿；以服务端已确认版本为准。`v1.0.0` 旧包不具备这些保护。
 - **启发式而非完整语法分析**：词库匹配、欧化 5 类、角色 / 场景归属、句式模板、句首锚点、语气推断均为规则推断，可能漏报或误报；欧化高置信度命中 1–4 处只提醒、≥5 处判未通过，`当……时` 等低置信度提示只是提示；`地地道道`、`慢慢的` 等残余误报仍存在，详见实施报告的残余风险；语境敏感词请按双例句人工复核。
 - **内置词性为 7 类**：v4.1.0 清退全部场景代词后，内置库有形容词 / 动词 / 名词 / 副词 / 量词 / 介词·方位词 / 拟声词；8 类 `wordClass` 枚举仍保留给自定义词条与旧数据校验，但不再声称“内置 8 词性”。
-- **七维标签是规则迁移初标，不是全量语义终审**：v1.6.0 用旧分类、`wordClass` 与显式词表把 3,137 条词迁入 175 个受控值，并保留 17 个显式覆写（含本体测试样例）；`confidence` 为 `medium` 的 3,096 条只表示可用的迁移基线，尚未逐词、逐维人工复核。`mind`（2,607 条）、`emotion_logic`（1,776 条）、`body_medicine`（1,101 条）仍过大；若干受控值暂无实例（客观领域 10/19 被用、领域细分 22/40、意象功能 16/24、美学基调 26/41）；生成器目前强制部分维度非空，不能把空值一律解释为“不适用”。这些是公开未完成项，详见 [v1.6.0 报告 §3、§6](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#6-明确未完成项需后续批次)。受控词表已迁至 `taxonomy_registry.json`，可用治理 API／CLI 新增、停用并留审计历史，无需改源码枚举；但仍不是数据库或在线编辑后台，打包版修改后需重建。
+- **七维标签是规则迁移初标，不是全量语义终审**：v1.6.0 用旧分类、`wordClass` 与显式词表把 3,137 条词迁入 175 个受控值；显式覆写 44 个旧词（其中 27 个量词性短语逐词复核为 `not_applicable`，空集不再被强填）。`annotationStatus` 现区分 `reviewed` 37、`provisional`（机器初标待审）2,549、`context_dependent` 48、`unrated` 476、`not_applicable` 27；`confidence=medium` 仍有 3,066 条，只表示可用的迁移基线，不能当作已人工复核。`mind`（2,590 条）、`emotion_logic`（1,776 条）、`body_medicine`（1,101 条）仍过大；若干受控值暂无实例（客观领域 10/19 被用、领域细分 22/40、意象功能 16/24、美学基调 26/41）；除量词复核外，生成器仍按旧分类填充部分维度，空值不能一律解释为“不适用”。这些是公开未完成项，详见 [v1.6.0 报告 §3、§6](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#6-明确未完成项需后续批次)。受控词表已迁至 `taxonomy_registry.json`，可用治理 API／CLI 新增、停用并留审计历史，无需改源码枚举；但仍不是数据库或在线编辑后台，打包版修改后需重建。
 - **AI 语境分析是本地规则候选，不是大模型**：默认关闭；仅对基础极性非中性的命中给出最多 ±1 的复核候选（反义线索词或语境例句相似度，排除否定 / 反问 / 比喻覆盖）；不调用任何外部模型、不联网，不写回旧五级极性、问题或评分。反讽、转述、假设与长距离语境仍可能误判。
 - **短语结构是句级规则初筛**：主谓 / 动宾 / 偏正 / 中补 / 联合五类来自保守正则，不是 HanLP 或完整句法分析器，只出现在 `report.facets.phrases` 与报告 07 区，不参与评分、不写入词条。
 - **`maxRepeat` 上限为窗口 − 1**：窗口 5 时默认上限 2；这是 v4 为避免「3 / 3 永不违规」而做的修正。

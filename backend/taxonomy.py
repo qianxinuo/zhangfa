@@ -24,8 +24,12 @@ _DIMENSION_SCHEMA = (
 )
 
 REVIEW_BATCH = "v16-review-2026-12-23"
-REVIEW_METHOD = "v1.6 本体迁移初标：旧分类仅作检索线索，规则派生与显式覆写并用；medium 置信条目尚待逐词人工终审"
-ANNOTATION_STATUSES = ("reviewed", "context_dependent", "not_applicable", "unrated")
+REVIEW_METHOD = (
+    "v1.6 七维本体迁移与逐批复核：旧分类只作检索线索；"
+    "reviewed=有逐词复核记录的编辑标注，provisional=机器迁移初标（medium，待人工终审），"
+    "context_dependent=语境依赖，not_applicable=该词不适用相关语义维度，unrated=未标定极性"
+)
+ANNOTATION_STATUSES = ("reviewed", "provisional", "context_dependent", "not_applicable", "unrated")
 
 
 class TaxonomyRegistryError(ValueError):

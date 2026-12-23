@@ -106,18 +106,46 @@ class TaxonomyCatalogTests(unittest.TestCase):
     def test_polarity_null_is_not_zero_and_counts_balance(self):
         stats = self.catalog["stats"]
         pol = stats["polarityValue"]
-        self.assertEqual(pol["rated"], 2654)
-        self.assertEqual(pol["unrated"], 483)
+        self.assertEqual(pol["rated"], 2627)
+        self.assertEqual(pol["unrated"], 510)
         self.assertEqual(pol["rated"] + pol["unrated"], 3137)
         self.assertEqual(sum(pol["counts"][k] for k in ("n3", "n2", "n1", "p0", "p1", "p2", "p3")), pol["rated"])
-        self.assertEqual(pol["counts"]["unrated"], 483)
+        self.assertEqual(pol["counts"]["unrated"], 510)
         self.assertEqual(pol["counts"]["n3"], 1)
         self.assertEqual(stats["valueCounts"]["pos"]["adverb"], 61)
         self.assertEqual(sum(stats["annotationStatus"].values()), 3137)
+        self.assertEqual(stats["annotationStatus"], {
+            "reviewed": 37, "provisional": 2549, "context_dependent": 48,
+            "unrated": 476, "not_applicable": 27,
+        })
         for key in taxonomy.DIMENSION_KEYS[:-1]:
             for code, count in stats["valueCounts"][key].items():
                 self.assertIn(code, {v["code"] for v in next(d for d in self.catalog["dimensions"] if d["key"] == key)["values"]})
                 self.assertGreater(count, 0)
+
+    def test_unreviewed_machine_mapping_is_not_mislabeled_as_reviewed(self):
+        for eid, e in self.catalog["entries"].items():
+            if e["confidence"] == "medium":
+                self.assertNotEqual(e["annotationStatus"], "reviewed", eid)
+            if e["annotationStatus"] == "reviewed":
+                self.assertEqual(e["confidence"], "high", eid)
+
+    def test_reviewed_quantifiers_are_not_forced_into_semantic_dims(self):
+        for word in ("一场", "一帘", "一滴", "一阵", "一丝", "一盏", "一声", "一条条"):
+            e = self.by_word[word]
+            self.assertEqual(e["annotationStatus"], "not_applicable", word)
+            self.assertEqual(e["pos"], ["pos_modifier", "quantifier"], word)
+            self.assertIsNone(e["polarityValue"], word)
+            for key in ("domains", "domainSubdomains", "aestheticTones", "imageryFunctions"):
+                self.assertEqual(e[key], [], (word, key))
+            self.assertIn("reviewNote", e)
+            self.assertNotIn("weather_climate", e["domainSubdomains"])
+
+    def test_subdomain_parent_is_present_in_word_domains(self):
+        parents = {v["code"]: v.get("parentId") for v in taxonomy.value_map("domainSubdomains").values()}
+        for eid, e in self.catalog["entries"].items():
+            for sub in e["domainSubdomains"]:
+                self.assertIn(parents[sub], e["domains"], (eid, e["word"], sub))
 
     def test_custom_words_need_explicit_valid_taxonomy(self):
         good = {

@@ -12,6 +12,10 @@ type Dim = {
 const DIM_ORDER = ['pos', 'descriptionObjects', 'domains', 'domainSubdomains', 'imageryFunctions', 'aestheticTones', 'polarityValue'];
 const isPolar = (key: string) => key === 'polarityValue';
 const POLAR_VALUES: Record<string, number> = { n3: -3, n2: -2, n1: -1, p0: 0, p1: 1, p2: 2, p3: 3 };
+const STATUS_LABEL: Record<string, string> = {
+  reviewed: '已逐词复核', provisional: '初标待审', context_dependent: '语境依赖',
+  not_applicable: '语义维不适用', unrated: '极性未标注',
+};
 
 function valueLabel(dim: Dim | undefined, code: string) {
   if (!dim) return code;
@@ -203,13 +207,19 @@ export default function LexiconV16() {
               <h2>当前结果 <b>{filtered.length.toLocaleString()}</b> / {entries.length.toLocaleString()} 条</h2>
               <p>每个词条同时携带七维；点开右侧画像查看全部标签、定义与复核证据。</p>
             </div>
-            <span>标注覆盖：已审定 {stats.annotationStatus?.reviewed ?? 0} · 语境依赖 {stats.annotationStatus?.context_dependent ?? 0} · 未标注 {stats.annotationStatus?.unrated ?? 0}</span>
+            <span>
+              标注覆盖：已逐词复核 {stats.annotationStatus?.reviewed ?? 0}
+              {' · '}初标待审 {stats.annotationStatus?.provisional ?? 0}
+              {' · '}语境依赖 {stats.annotationStatus?.context_dependent ?? 0}
+              {' · '}不适用 {stats.annotationStatus?.not_applicable ?? 0}
+              {' · '}未标注 {stats.annotationStatus?.unrated ?? 0}
+            </span>
           </div>
           <div className="t16-wordgrid">
             {visible.map((e) => (
               <button key={e.id} className={`t16-word ${activeId === e.id ? 'on' : ''}`} onClick={() => setActiveId(e.id)}>
                 <b>{e.word}</b>
-                <span>{e.origin === 'project-v16-editorial' ? '独立新词' : (e.gloss ? (e.category === 'v16_lexeme' ? '新词条' : '已标注') : '已标注')}</span>
+                <span>{e.origin === 'project-v16-editorial' ? '独立新词' : (STATUS_LABEL[e.annotationStatus] ?? '未标注')}</span>
                 <i className={`tone-${(e.polarityValue ?? 'n') > 0 ? 'p' : (e.polarityValue ?? 0) < 0 ? 'n' : e.polarityValue === 0 ? 'z' : 'u'}`}>
                   {fmtValue(e.polarityValue)}
                 </i>
@@ -240,7 +250,7 @@ export default function LexiconV16() {
                 <button onClick={() => setActiveId(null)} aria-label="关闭词画像"><X size={17}/></button>
               </div>
               <div className="t16-profile-meta">
-                <span>审定状态 <b>{activeEntry.annotationStatus ?? '—'}</b></span>
+                <span>复核状态 <b>{STATUS_LABEL[activeEntry.annotationStatus] ?? activeEntry.annotationStatus ?? '—'}</b></span>
                 <span>置信度 <b>{activeEntry.confidence ?? '—'}</b></span>
                 <span>来源 <b>{activeEntry.origin === 'project-v16-editorial' ? '项目独立词条' : '内置词二次标注'}</b></span>
                 <span>ID <b>{activeEntry.id}</b></span>

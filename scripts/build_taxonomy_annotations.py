@@ -230,6 +230,7 @@ OVERRIDES: dict[str, dict] = {
         domains=["mind", "society"], domainSubdomains=["religious_faith", "moral_values"],
         imageryFunctions=["symbol", "motif", "objective_correlative"],
         aestheticTones=["sublime_grand", "romanticism"], polarityValue=3, polarityTags=["arousal_high"],
+        annotationStatus="reviewed", confidence="high",
     ),
     "绝望": dict(
         polarityValue=-3, polarityTags=["arousal_high"],
@@ -248,6 +249,7 @@ OVERRIDES: dict[str, dict] = {
         domains=["mind", "society"], domainSubdomains=["religious_faith", "ritual_symbol"],
         imageryFunctions=["motif", "symbol"], aestheticTones=["sublime_grand", "classic_nostalgia", "calm_soothing"],
         polarityValue=1, polarityTags=["arousal_medium"],
+        annotationStatus="reviewed", confidence="high",
     ),
     "月色": dict(
         pos=["pos_entity", "noun"], descriptionObjects=["environment", "visual"],
@@ -261,6 +263,7 @@ OVERRIDES: dict[str, dict] = {
         domains=["nature", "mind"], domainSubdomains=["weather_climate", "aesthetic_experience"],
         imageryFunctions=["synaesthesia", "atmosphere"], aestheticTones=["cold_alienated", "undercurrent"],
         polarityValue=-1, polarityTags=["arousal_medium"],
+        annotationStatus="reviewed", confidence="high",
     ),
     "温暖": dict(
         descriptionObjects=["tactile", "person", "abstract"], polarityValue=2, polarityTags=["arousal_low"],
@@ -269,7 +272,7 @@ OVERRIDES: dict[str, dict] = {
     "倾国倾城": dict(
         pos=["pos_modifier", "adjective", "idiom"], descriptionObjects=["person", "visual"],
         imageryFunctions=["hyperbole", "allusion"], aestheticTones=["aesthetic_decadent", "romanticism"],
-        polarityValue=3, polarityTags=["arousal_high"], confidence="high",
+        polarityValue=3, polarityTags=["arousal_high"], annotationStatus="reviewed", confidence="high",
     ),
     "巧舌如簧": dict(
         pos=["pos_modifier", "adjective", "idiom"], descriptionObjects=["person", "abstract"],
@@ -380,7 +383,7 @@ NEW_WORDS: list[dict] = [
          aestheticTones=["gothic_dark", "surrealism", "cold_alienated"], polarityValue=0,
          polarityTags=["arousal_low"], gloss="反射物像的器物，可写自省、幻象、真假与双重人格。"),
     dict(word="黑影", pos=["pos_entity", "noun"], descriptionObjects=["environment", "visual"],
-         domains=["supernatural", "nature"], domainSubdomains=["unknown_horror", "aesthetic_experience"],
+         domains=["supernatural", "nature", "mind"], domainSubdomains=["unknown_horror", "aesthetic_experience"],
          imageryFunctions=["symbol", "atmosphere", "metonymy_synecdoche"],
          aestheticTones=["gothic_dark", "gothic", "undercurrent"], polarityValue=-2, polarityTags=["arousal_high"],
          gloss="轮廓不明的暗色影子，可实写光影也可指向未知威胁。"),
@@ -410,6 +413,47 @@ NEW_WORDS: list[dict] = [
          polarityValue=None, polarityTags=["trait_mixed", "trait_bittersweet", "arousal_high"],
          annotationStatus="context_dependent", gloss="笑容里含泪，外喜内悲的复合表情。"),
 ]
+
+# 第二批逐词复核：量词性短语不是场景本体，也不带固定的褒贬、风格或题材归属。
+# 旧库把它们放进 scene（进而派生 weather_climate / 崇高 / 瞬时，并把无褒贬的词压成 0）；
+# 这里逐个确认其“量词”词性，其余六维按不适用留空。位移、光线、声响等画面由具体
+# 中心语或上下文提供，不能倒推为短语本身的客观属性。
+_QUANTIFIER_REVIEW_NOTES = {
+    "一场": "计量事件或自然现象的动量短语；是否写景由「雨、梦、病」等中心语决定。",
+    "一帘": "计量帘幕或帘状物的短语；幽梦、烟雨等画面取决于后接中心语。",
+    "一滴": "计量液体小滴的短语；材质、颜色与情绪都由所修饰的中心语提供。",
+    "一阵": "计量短时过程或气流的短语；可修饰风、雨、笑声或情绪，不固定属于气象。",
+    "一丝": "计量极细的丝状物或微量痕迹；可修饰光、风、笑意或情绪，画面不固定。",
+    "一团": "计量团状物或混沌状态的短语；火、雾、黑影等对象须由上下文确定。",
+    "一层": "计量叠层或表面覆盖物的短语；可饰霜、雾、纱、阴影，本身不指天气。",
+    "一弯": "计量弯月形物体的短语；可修饰月、水湾、眉眼，弯月只是常见搭配而非词义。",
+    "一抹": "计量抹开的色、光或轻微表情的短语；适用于霞、笑、羞色等，依赖中心语。",
+    "一束": "计量成束物体的短语；可修饰光、花、发、目光，不能直接判为某种题材。",
+    "一片": "计量成片展开或广大区域的短语；可修饰土地、海、雾、声响或寂静。",
+    "一盏": "计量灯盏或杯盏的短语；灯下氛围来自中心语与场景，不是量词本身的风格。",
+    "一簇": "计量聚集成簇之物的短语；花、火、人影等搭配均可，需看中心语。",
+    "一线": "计量细长如线之物或微小可能的短语；可饰天光、水流、希望，略带张力但非固定风格。",
+    "一缕": "计量细长飘散之物的短语；烟、香、发丝、愁绪等皆可，气味与情绪取决于中心语。",
+    "一轮": "计量轮形或周期事物的短语；日月、圆月等搭配不等于短语固定属于天文或怀旧。",
+    "一钩": "计量钩形之物的短语；多为残月、帘钩的书面搭配，具体画面由中心语承担。",
+    "丝丝": "「一丝」的重叠说法，表示细丝状或多股轻微痕迹；可饰雨、发、凉意、情意。",
+    "点点": "表示细小点状物散布的重叠量词；可饰星、雨、灯火、泪光，对象由上下文给出。",
+    "片片": "「一片」的重叠说法，表示零散成片；可饰花瓣、雪、云、帆影等。",
+    "缕缕": "「一缕」的重叠说法，表示多缕轻细飘散之物；烟、香气、阳光等皆可。",
+    "一声": "计量发声次数的短语；可修饰雷、叹、唤、笑，声音类型由中心语决定。",
+    "声声": "「一声」的重叠说法，表示连续逐声；可饰鸟啼、雨、呼唤、叹息。",
+    "几声": "表示不定少数次发声的短语；并不指向某类声源或情绪。",
+    "一片片": "表示许多成片事物铺展的重叠量词；可饰田野、落叶、云、雪。",
+    "一团团": "表示许多团状物聚集的重叠量词；可饰云絮、雾气、火球或人影。",
+    "一条条": "表示许多细长条状物并列的重叠量词；可饰道路、河流、光带、皱纹。",
+}
+for _word, _note in _QUANTIFIER_REVIEW_NOTES.items():
+    OVERRIDES[_word] = dict(
+        pos=["pos_modifier", "quantifier"], descriptionObjects=["abstract"],
+        domains=[], domainSubdomains=[], imageryFunctions=[], aestheticTones=[],
+        polarityValue=None, polarityTags=[], polarityBasis="editorial_review",
+        annotationStatus="not_applicable", confidence="high", note=_note,
+    )
 
 COMPOSITES = {
     "悲喜交加": (["trait_mixed", "trait_bittersweet", "arousal_high"], ["elegiac", "tragic_heroism"]),
@@ -466,7 +510,9 @@ def _base_annotation(e: dict) -> dict:
         status = "unrated"
     else:
         tags = ["arousal_high" if abs(value) >= 2 else "arousal_medium" if abs(value) == 1 else "arousal_low"]
-        status = "reviewed"
+        # 仅由旧库极性/情感标签换算来的条目是迁移初标，不是已审定数据；
+        # reviewed 只留给 OVERRIDES 中逐词复核的条目（或显式改写的标注）。
+        status = "provisional"
     if e.get("contextSensitive") and "trait_context_reversal" not in tags:
         tags.append("trait_context_reversal")
         tags.append("trait_dependent")
@@ -515,17 +561,17 @@ def build_snapshot() -> dict:
         entries[eid] = ann
     # 写盘前逐标签机械核验，避免表里出现自造码。
     valid = {k: taxonomy.value_map(k) for k in taxonomy.DIMENSION_KEYS}
+    sub_parent = {code: value.get("parentId") for code, value in valid["domainSubdomains"].items()}
     for eid, ann in entries.items():
         for key in taxonomy.DIMENSION_KEYS[:-1]:
             for code in ann[key]:
                 assert code in valid[key], (eid, key, code)
         for code in ann["polarityTags"]:
             assert code in valid["polarityValue"] and valid["polarityValue"][code]["axis"] != "value", (eid, code)
-        assert ann["pos"], eid
-        assert len(ann["descriptionObjects"]) >= 1
-        assert len(ann["domains"]) >= 1 and len(ann["domainSubdomains"]) >= 1
-        if ann["origin"] == "builtin-v16-annotated":
-            assert len(ann["aestheticTones"]) >= 1
+        # 空集是合法答案：不适用/未标注不得用兜底标签或强制非空填平。
+        # 但二级领域一旦给出，其一级父标签必须在同一词条的主领域里。
+        for sub in ann["domainSubdomains"]:
+            assert sub_parent[sub] in ann["domains"], (eid, sub, sub_parent[sub], ann["domains"])
         assert ann["polarityValue"] in (None, -3, -2, -1, 0, 1, 2, 3)
     return {
         "schemaVersion": "2.0.0", "taxonomyVersion": taxonomy.TAXONOMY_VERSION,
