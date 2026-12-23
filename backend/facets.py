@@ -1546,3 +1546,36 @@ def build_report_facets(
             "与旧七库 / 五级极性 / 评分并行，不改变旧报告口径；语境修正与短语结构均需人工复核。"
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# v1.6.0：七维分类重建的公共入口。
+# 以上实现保留为旧接口兼容代码；bootstrap / engine 实际调用下方的新实现。
+# ---------------------------------------------------------------------------
+_legacy_build_report_facets = build_report_facets
+
+try:  # 包内导入
+    from . import taxonomy_facets as _taxonomy_facets
+except ImportError:  # 直接以 backend 目录为 sys.path
+    import taxonomy_facets as _taxonomy_facets  # type: ignore
+
+
+def build_catalog(lexicon: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """v1.6.0 七维目录（旧同名词条的兼容派生不再对外返回）。"""
+    return _taxonomy_facets.build_catalog(lexicon)
+
+
+def build_report_facets(
+    report: Mapping[str, Any],
+    lexicon: Sequence[Mapping[str, Any]],
+    *,
+    context_enabled: bool | None = None,
+) -> dict[str, Any]:
+    """v1.6.0 报告聚合；短语与上下文规则仍复用旧层。"""
+    return _taxonomy_facets.build_report_facets(
+        report, lexicon, context_enabled=context_enabled,
+        legacy_builder=_legacy_build_report_facets,
+    )
+
+
+SCHEMA_VERSION = _taxonomy_facets.SCHEMA_VERSION

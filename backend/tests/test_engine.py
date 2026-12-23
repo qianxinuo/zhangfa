@@ -884,8 +884,9 @@ class EngineTestCase(unittest.TestCase):
         self.assertEqual(project, project_before)
         self.assertEqual(lexicon, lexicon_before)
 
-        third = engine.analyze(samples.default_project(), self.lexicon)
-        fourth = engine.analyze(samples.default_project(), self.lexicon)
+        # 固定生成时间，避免跨秒/跨日执行时把时间戳差异误判为审校结果不确定。
+        third = engine.analyze(samples.default_project(), self.lexicon, created_at="2026-01-02T03:04:05")
+        fourth = engine.analyze(samples.default_project(), self.lexicon, created_at="2026-01-02T03:04:05")
         diff = [key for key in third if third[key] != fourth[key]]
         self.assertEqual(diff, ["id"], "除自动生成的报告 ID 外，两次审校结果须完全一致")
         self.assertNotEqual(third["id"], fourth["id"])
@@ -906,8 +907,8 @@ class EngineTestCase(unittest.TestCase):
         self.assertEqual(report["chapterLabel"], "第一章 · 潮声")
         self.assertEqual(report["articleSnapshot"], sample_article())
         self.assertEqual(report["meta"]["engine"], "zhangfa-engine")
-        self.assertEqual(report["meta"]["version"], "4.3.0")
-        self.assertEqual(report["engineVersion"], "4.3.0")
+        self.assertEqual(report["meta"]["version"], "4.4.0")
+        self.assertEqual(report["engineVersion"], "4.4.0")
         self.assertEqual(report["generatedAt"], "2026-01-02T03:04:05")
         self.assertTrue(report["meta"]["methodNote"])
         self.assertIsInstance(report["score"], int)
@@ -975,7 +976,7 @@ class EngineTestCase(unittest.TestCase):
             "语境敏感",
             "7 库 / 7 词性",
             "## 报告元信息",
-            "引擎版本（engineVersion）：4.3.0",
+            "引擎版本（engineVersion）：4.4.0",
             "生成时间（generatedAt）：2026-01-02T03:04:05",
             "## 一、作品信息",
             "## 四、待改进问题",
@@ -1633,7 +1634,7 @@ class EngineV2TestCase(unittest.TestCase):
         self.assertEqual((len(polarity["characters"]), len(polarity["scenes"])), (2, 2))
         self.assertTrue(all(g["status"] == "fail" for g in polarity["characters"] + polarity["scenes"]))
         self.assertFalse(self.v2_euro_issues(report))
-        self.assertEqual(report["meta"]["version"], "4.3.0")
+        self.assertEqual(report["meta"]["version"], "4.4.0")
 
     # -- C1 词性占比 ------------------------------------------------------------
     def test_v2_03_sentiment_three_states(self):
@@ -2460,7 +2461,7 @@ class EngineV2TestCase(unittest.TestCase):
                 "attach_adjective",
             ],
         )
-        self.assertEqual(report["meta"]["version"], "4.3.0")
+        self.assertEqual(report["meta"]["version"], "4.4.0")
         self.assertEqual(
             (report["polarityCheck"]["enabled"], report["polarityCheck"]["status"]),
             (True, "fail"),
@@ -3891,7 +3892,7 @@ class EngineV3TestCase(unittest.TestCase):
             report_id="rep_v3_md",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.3.0")
+        self.assertEqual(report["meta"]["version"], "4.4.0")
         self.assertEqual(report["meta"]["engine"], "zhangfa-engine")
         method_note = report["meta"]["methodNote"]
         for needle in (
@@ -3932,7 +3933,7 @@ class EngineV3TestCase(unittest.TestCase):
                 "## 十四、修改建议",
                 "## 十五、原文照录",
                 "## 十六、方法与口径",
-                "## 十七、多维标签与创作约束（Facets）",
+                "## 十七、七维词库标签与创作约束（Taxonomy 2.0）",
             ],
         )
         # 新章节插在旧「非正式表达」之后、「待改进问题」之前；旧章节语义仍在。
@@ -4036,7 +4037,7 @@ class EngineV3TestCase(unittest.TestCase):
             report_id="rep_v3_demo",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.3.0")
+        self.assertEqual(report["meta"]["version"], "4.4.0")
         self.assertEqual((report["score"], report["verdict"], report["verdictLabel"]), (77, "good", "良好"))
         self.assertTrue(75 <= report["score"] < 88)
         self.assertEqual(report["stats"]["pass"], 10)
@@ -4938,7 +4939,7 @@ class EngineV4TestCase(unittest.TestCase):
             report_id="rep_v4_demo",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.3.0")
+        self.assertEqual(report["meta"]["version"], "4.4.0")
         md = report["markdown"]
         prompt = report["aiPrompt"]
         for needle in (
@@ -5021,7 +5022,7 @@ class EngineV4TestCase(unittest.TestCase):
         report = engine.analyze(
             legacy, V3_LEXICON, report_id="rep_v4_legacy", created_at="2026-01-02T03:04:05"
         )
-        self.assertEqual(report["meta"]["version"], "4.3.0")
+        self.assertEqual(report["meta"]["version"], "4.4.0")
         pc = report["polarityCheck"]
         self.assertEqual(
             [(c["name"], c["enabled"], c["target"]) for c in pc["characters"]],

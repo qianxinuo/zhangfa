@@ -18,7 +18,7 @@ import { api } from './lib/api';
 import { todayLabel } from './lib/utils';
 import Workbench from './pages/Workbench';
 import Report from './pages/Report';
-import Lexicon from './pages/Lexicon';
+import Lexicon from './pages/LexiconV16';
 import History from './pages/History';
 import './pages/history.css';
 

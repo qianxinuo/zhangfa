@@ -103,6 +103,7 @@ import { Badge, Button, EmptyState, Notice, Spinner } from '../components/ui';
 import type { BadgeTone } from '../components/ui';
 import { clamp, cn, formatDateTime } from '../lib/utils';
 import './report.css';
+import TaxonomyReportSection from './TaxonomyReportSection';
 
 type Verdict = Report['verdict'];
 
@@ -426,7 +427,7 @@ function fmtAbs(value: number): string {
 }
 
 /** 当前引擎版本的回退值：仅当 bootstrap.meta.engineVersion 暂缺时使用；后端就绪后以 meta 为准。 */
-const FALLBACK_ENGINE_VERSION = '4.3.0';
+const FALLBACK_ENGINE_VERSION = '4.4.0';
 
 /**
  * 档案编号展示格式：rep_20261221_213721_3465ea → REP-20261221-3465EA。
@@ -6723,7 +6724,7 @@ function ReportDocument({
       <PolaritySection data={data} onLocate={handleLocate} />
       <CastSection data={data} />
       <ToneSection data={data} />
-      <FacetsSection data={data} onLocate={handleLocate} />
+      <TaxonomyReportSection data={data} onLocate={handleLocate} />
       <TextSection data={data} located={located} />
       <IssuesSection data={data} onLocate={handleLocate} />
       <PromptSection prompt={data.prompt} />

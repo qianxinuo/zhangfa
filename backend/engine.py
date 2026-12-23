@@ -59,7 +59,7 @@ from typing import Any, Iterable, Sequence
 # ---------------------------------------------------------------------------
 
 ENGINE_NAME = "zhangfa-engine"
-ENGINE_VERSION = "4.3.0"
+ENGINE_VERSION = "4.4.0"
 
 ELEMENT_KEYS: tuple[str, ...] = ("dialogue", "narration", "action", "modality", "scene")
 TOGGLE_KEYS: tuple[str, ...] = ("narration", "action", "modality", "scene")
@@ -4544,11 +4544,12 @@ def _prompt_facets_lines(report: dict) -> list[str]:
         lookup = labels.get(key, {})
         return "、".join(lookup.get(str(code), str(code)) for code in codes)
 
-    out: list[str] = ["", "## 五之二、多维标签与创作约束（Facets）"]
+    out: list[str] = ["", "## 五之二、七维词库标签与创作约束（Taxonomy 2.0）"]
     out.append(
-        "- 说明：每个词可有词性、描写对象、客观领域、美学基调与数值极性（强正面 +2 / 弱正面 +1 / 中性 0 / 弱负面 −1 / 强负面 −2）；"
-        "未标注的极性为 null，不是 0，不参与均值。意象功能是语境功能，静态词库不预设（显示为 —），不得把静态字段当成属性。"
-        "这是旧七库 / 五级极性 / 评分之外的分析层，不改变旧结论；短语结构为启发式初筛，需人工复核。"
+        "- 说明：词库采用七维平等标注：词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性（−3 极度负面 … 0 中性 … +3 极度正面）；"
+        "未标注的极性为 null，不是 0，不参与均值；复合极性由 polarityTags 单独表示，不改写数值。"
+        "意象功能是逐词审定的修辞/意象机制标签，空集表示尚未找到合适标签，不是没有意象。"
+        "旧七库字段只作兼容，不再主导本报告；语境候选与短语结构仅是启发式参考，需人工复核。"
     )
     words = data.get("words") if isinstance(data.get("words"), dict) else {}
     ranked = sorted(
@@ -4572,6 +4573,7 @@ def _prompt_facets_lines(report: dict) -> list[str]:
                 f"  - 「{word}」×{item.get('count', 0)}：词性[{_named('pos', facets_for_word.get('pos'))}]；"
                 f"描写对象[{_named('descriptionObjects', facets_for_word.get('descriptionObjects'))}]；"
                 f"客观领域[{_named('domains', facets_for_word.get('domains'))}]；"
+                f"领域细分[{_named('domainSubdomains', facets_for_word.get('domainSubdomains'))}]；"
                 f"意象功能[{_named('imageryFunctions', facets_for_word.get('imageryFunctions'))}]；"
                 f"美学基调[{_named('aestheticTones', facets_for_word.get('aestheticTones'))}]；"
                 f"极性数值 {polarity_text}。"
@@ -4580,6 +4582,7 @@ def _prompt_facets_lines(report: dict) -> list[str]:
         ("pos", "词性分布"),
         ("descriptionObjects", "描写对象"),
         ("domains", "客观领域"),
+        ("domainSubdomains", "领域细分"),
         ("imageryFunctions", "意象功能"),
         ("aestheticTones", "美学基调"),
     ):
@@ -4670,7 +4673,7 @@ def _prompt_facets_lines(report: dict) -> list[str]:
             + "。若作者明确要求某类语气句数量，应以此计数为基线保留或调整，不得把陈述句一律改成感叹句。"
         )
     out.append(
-        "- 多维标签用途：归纳题材领域与美学基调、核对已标定数值极性是否服务于章节氛围；意象功能是待结合原文判断的语境功能，静态层为空不代表未命中，不得臆测；也不得把标签当作新增情节、设定或人物关系的依据。"
+        "- 七维标签用途：归纳题材领域与美学基调、核对已标定数值极性是否服务于章节氛围；意象功能是逐词审定的修辞机制，空集只表示未找到合适标签，不代表文本没有意象，不得把标签当作新增情节、设定或人物关系的依据。"
     )
     return out
 
@@ -5164,12 +5167,12 @@ def _markdown_facets_lines(report: dict) -> list[str]:
         lookup = labels.get(key, {})
         return "、".join(lookup.get(str(code), str(code)) for code in codes)
 
-    lines: list[str] = ["## 十七、多维标签与创作约束（Facets）", ""]
+    lines: list[str] = ["## 十七、七维词库标签与创作约束（Taxonomy 2.0）", ""]
     note = data.get("note")
     lines.append(
-        "> 多维标签为分析层派生结果：同一词可同时具备词性、描写对象、客观领域、美学基调与数值极性；"
-        "意象功能是语境功能，静态词库不预设。未标注的数值极性为 null，不按 0 计入均值。"
-        "与旧七库 / 五级极性 / 评分并行，不改变旧口径。语境修正与短语结构均为启发式候选，需人工复核。"
+        "> 七维词库画像：词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性七维平权，"
+        "每个词可同时命中多个标签。意象功能是逐词审定的修辞机制；未标注的数值极性为 null，不按 0 计入均值，"
+        "复合极性标签单独展示。旧七库字段仅作兼容，不改变旧评分口径；语境修正与短语结构均为启发式候选，需人工复核。"
     )
     lines.append("")
     if dim_rows:
@@ -5189,12 +5192,12 @@ def _markdown_facets_lines(report: dict) -> list[str]:
     lines.append("### 本次命中词的多维画像（按出现次数前 20）")
     lines.append("")
     if ranked:
-        lines.append("| 词 | 次数 | 词性 | 描写对象 | 客观领域 | 意象功能 | 美学基调 | 数值极性 |")
-        lines.append("| --- | ---: | --- | --- | --- | --- | --- | --- |")
+        lines.append("| 词 | 次数 | 词性 | 描写对象 | 客观领域 | 领域细分 | 意象功能 | 美学基调 | 数值极性 |")
+        lines.append("| --- | ---: | --- | --- | --- | --- | --- | --- | --- |")
         for word, item in ranked[:20]:
             fs = item.get("facets") if isinstance(item.get("facets"), dict) else None
             if not fs:
-                lines.append(f"| {_md_cell(word)} | {item.get('count', 0)} | — | — | — | — | — | 未映射 |")
+                lines.append(f"| {_md_cell(word)} | {item.get('count', 0)} | — | — | — | — | — | — | 未映射 |")
                 continue
             raw_value = fs.get("polarityValue")
             if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
@@ -5205,7 +5208,7 @@ def _markdown_facets_lines(report: dict) -> list[str]:
             lines.append(
                 f"| {_md_cell(word)} | {item.get('count', 0)} | {_md_cell(_named('pos', fs.get('pos')))} | "
                 f"{_md_cell(_named('descriptionObjects', fs.get('descriptionObjects')))} | "
-                f"{_md_cell(_named('domains', fs.get('domains')))} | {_md_cell(_named('imageryFunctions', fs.get('imageryFunctions')))} | "
+                f"{_md_cell(_named('domains', fs.get('domains')))} | {_md_cell(_named('domainSubdomains', fs.get('domainSubdomains')))} | {_md_cell(_named('imageryFunctions', fs.get('imageryFunctions')))} | "
                 f"{_md_cell(_named('aestheticTones', fs.get('aestheticTones')))} | {value_cell} |"
             )
         lines.append("")
@@ -5222,6 +5225,7 @@ def _markdown_facets_lines(report: dict) -> list[str]:
         ("pos", "词性分布"),
         ("descriptionObjects", "描写对象"),
         ("domains", "客观领域"),
+        ("domainSubdomains", "领域细分"),
         ("imageryFunctions", "意象功能"),
         ("aestheticTones", "美学基调"),
     ):
@@ -5326,7 +5330,7 @@ def _markdown_facets_lines(report: dict) -> list[str]:
             + "、".join(f"{act} {count} 句" for act, count in speech_counts.items())
             + "；可作改写时的约束参考，不得为凑数量改变立场或情节。"
         )
-    lines.append("- 多维标签仅用于辅助判断题材领域、美学基调与氛围；意象功能是语境功能，静态词库未预设，不得当作事实；不得据此虚构原文没有的情节、设定或人物关系。")
+    lines.append("- 七维标签仅用于辅助判断题材领域、美学基调与氛围；意象功能是逐词审定的修辞机制标签，空集不代表文本没有意象；不得据此虚构原文没有的情节、设定或人物关系。")
     if isinstance(note, str) and note:
         lines.append("")
         lines.append(f"> {note}")
