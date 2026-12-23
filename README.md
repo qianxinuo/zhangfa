@@ -101,6 +101,12 @@
 | --- | --- |
 | ![词库多维索引 1440](docs/screenshots/v1.3.0-lexicon-facets-1440.png) | ![词库多维索引 390](docs/screenshots/v1.3.0-lexicon-facets-390.png) |
 
+**v1.6.0 界面实拍（现行；七维 Taxonomy 2.0，字体与界面已回归暖纸编辑风）**（1480×940，完整尺寸见 [docs/screenshots](docs/screenshots)）：
+
+| 七维词库 · 词条与画像 | 七维词库 · 词画像特写 | 审校报告 · 七维词库画像 |
+| --- | --- | --- |
+| ![七维词库](docs/screenshots/v1.6.0-lexicon-taxonomy-1480.png) | ![七维词画像](docs/screenshots/v1.6.0-lexicon-profile-1480.png) | ![报告七维词库画像](docs/screenshots/v1.6.0-report-facets-1480.png) |
+
 ## 技术栈
 
 | 层 | 选型 |
@@ -283,7 +289,7 @@ zhangfa/
 │  ├─ V1.0.1_IMPLEMENTATION_REPORT.md v1.0.1 实施、验证与未完成项
 │  ├─ scripts/taxonomy_registry_admin.py（位于仓库 scripts/） validate / add-tag / set-active 命令行
 │  ├─ scripts/build_taxonomy_annotations.py（位于仓库 scripts/）生成七维标注快照与覆写
-│  └─ screenshots/            界面截图（v1.3.0 / v1.1.0 实拍 + v4 历史；v1.6.0 尚无新 UI 验收截图）
+│  └─ screenshots/            界面截图（v1.6.0 现行实拍 + v1.3.0 / v1.1.0 / v4 历史）
 ├─ vendor/pyinstaller/        离线 PyInstaller 依赖（构建打包用）
 ├─ V4_CONTRACT.md             v4 数据模型与评审口径基线契约；V2 / V3 为历史留档
 ├─ LICENSE                    MIT
