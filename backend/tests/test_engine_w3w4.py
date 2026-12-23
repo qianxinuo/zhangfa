@@ -54,6 +54,15 @@ def _fresh(obj):
     return json.loads(json.dumps(obj, ensure_ascii=False))
 
 
+def _legacy(report):
+    """构造旧报告视图，验证旧报告的兼容导出；新报告只走七维口径。"""
+    view = _fresh(report)
+    view["facets"] = None
+    view["aiPrompt"] = engine.build_ai_prompt(view)
+    view["markdown"] = engine.build_markdown(view)
+    return view
+
+
 def _mark_entries(report):
     rows = []
     for paragraph_index, paragraph in enumerate(report["paragraphs"]):
@@ -87,7 +96,8 @@ class Eng09HitWordCharsTests(unittest.TestCase):
         self.assertEqual(demo["stats"]["totalHits"], 106)
         self.assertNotEqual(hit["total"], demo["stats"]["totalHits"])
         # prompt：覆盖字数与真实命中字数分两行并列。
-        prompt = demo["aiPrompt"]
+        legacy = _legacy(demo)
+        prompt = legacy["aiPrompt"]
         self.assertIn(
             "- 要素归属区覆盖字数（配比归一用）：对话 582、旁白 136、动作描写 175、情态描写 73、场景描写 111（合计 1077）",
             prompt,
@@ -97,7 +107,7 @@ class Eng09HitWordCharsTests(unittest.TestCase):
             prompt,
         )
         # markdown：要素配比表新增「词库命中字数」列，与 hitWordChars 同源。
-        md = demo["markdown"]
+        md = legacy["markdown"]
         self.assertIn("| 要素 | 目标 | 实测 | 偏差 | 归属区覆盖字数 | 词库命中字数 | 判定 | 说明 |", md)
         self.assertIn("| 对话 | 55% | 54% | -1pp | 582 | 45 | 通过 | 目标 55% · 实测 54% |", md)
         self.assertIn("| 旁白 | 15% | 13% | -2pp | 136 | 12 | 通过 | 目标 15% · 实测 13% |", md)
@@ -134,6 +144,7 @@ class Eng09HitWordCharsTests(unittest.TestCase):
     def test_old_report_fallback_recompute_shares_and_explicit_note(self):
         demo = _demo()
         stripped = _fresh(demo)
+        stripped["facets"] = None
         stripped.pop("hitWordChars")
         for share in stripped["shares"]:
             share.pop("hitWordChars", None)
@@ -148,6 +159,7 @@ class Eng09HitWordCharsTests(unittest.TestCase):
         self.assertIn("| 对话 | 55% | 54% | -1pp | 582 | 45 | 通过 |", md)
         # 2) 只有 shares[*].hitWordChars → 从 shares 回退。
         shares_only = _fresh(demo)
+        shares_only["facets"] = None
         shares_only.pop("hitWordChars")
         shares_only.pop("paragraphs")
         self.assertEqual(engine._report_hit_word_chars(shares_only), demo["hitWordChars"])
@@ -215,8 +227,9 @@ class Eng10SentenceDiversityMergeTests(unittest.TestCase):
         self.assertTrue(issues[1]["detail"].startswith("第 2–6 段（5 段窗口）中人物名/人称代词开头出现 3 次，超过上限 2 次。"))
         self.assertIn("共命中 11 个违规窗口，涉及第 2–16 段，单窗最多出现 5 次。", issues[1]["detail"])
         # 同源：prompt / markdown 使用合并后的 title 与 detail，不再出现按窗口重复的旧标题。
-        prompt = demo["aiPrompt"]
-        md = demo["markdown"]
+        legacy = _legacy(demo)
+        prompt = legacy["aiPrompt"]
+        md = legacy["markdown"]
         self.assertIn("命中 9 个违规窗口，合并为 1 条问题", prompt)
         self.assertIn("命中 11 个违规窗口，合并为 1 条问题", md)
         self.assertIn("### 8. 句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 9 个窗口 / 涉及 12 句）", md)
@@ -383,10 +396,11 @@ class Doc02ExcerptAndCandidatesTests(unittest.TestCase):
                 else:
                     self.assertTrue(example.endswith(("。", "！", "？")), example)
         # prompt / markdown 与报告同源，示例不再截半句。
-        self.assertIn("例：「“嗯，回来了。船晚点了，让你等了这么久。码头的雾…”」", demo["aiPrompt"])
-        self.assertIn("例：「三年前，周予就是从这里坐船走的。」", demo["aiPrompt"])
-        self.assertIn("| 语气词 / 句末助词 | 1 | 「“嗯，回来了。船晚点了，让你等了这么久。码头的雾…”」 |", demo["markdown"])
-        self.assertIn("| 口头禅 / 填充语 | 1 | 「三年前，周予就是从这里坐船走的。」 |", demo["markdown"])
+        legacy = _legacy(demo)
+        self.assertIn("例：「“嗯，回来了。船晚点了，让你等了这么久。码头的雾…”」", legacy["aiPrompt"])
+        self.assertIn("例：「三年前，周予就是从这里坐船走的。」", legacy["aiPrompt"])
+        self.assertIn("| 语气词 / 句末助词 | 1 | 「“嗯，回来了。船晚点了，让你等了这么久。码头的雾…”」 |", legacy["markdown"])
+        self.assertIn("| 口头禅 / 填充语 | 1 | 「三年前，周予就是从这里坐船走的。」 |", legacy["markdown"])
 
     def test_sentence_excerpt_helper_respects_sentence_clause_and_quote_boundaries(self):
         # 整句不超过 26 字：原样返回整句。
@@ -433,7 +447,8 @@ class Doc02ExcerptAndCandidatesTests(unittest.TestCase):
             self.assertIn("建议替换：嗓音、声响、响动、唇角、唇边。", issues[code]["detail"])
             self.assertNotIn("共 3 个", issues[code]["detail"])
         # prompt 列出全量 5 个（旧版只截前 3 个，与报告 / markdown 不一致）。
-        prompt = report["aiPrompt"]
+        legacy_report = _legacy(report)
+        prompt = legacy_report["aiPrompt"]
         self.assertIn(
             "- 单类词频占比：「神态表情·声音」100%（12/12，上限 25%）→ 近义建议：嗓音、声响、响动、唇角、唇边",
             prompt,
@@ -442,7 +457,7 @@ class Doc02ExcerptAndCandidatesTests(unittest.TestCase):
             "- 单词重复次数：「神态表情·声音」12 次（上限 10 次）→ 近义建议：嗓音、声响、响动、唇角、唇边",
             prompt,
         )
-        md = report["markdown"]
+        md = legacy_report["markdown"]
         self.assertIn("| 神态表情 | 声音 | 名词 | 12 | 12 | 100% | 25% | 超限 | 嗓音、声响、响动、唇角、唇边 |", md)
         self.assertIn("| 神态表情 | 声音 | 名词 | 12 | 10 次 | 超限 | 嗓音、声响、响动、唇角、唇边 |", md)
         self.assertIn("建议替换：嗓音、声响、响动、唇角、唇边。", md)

@@ -2128,8 +2128,10 @@ class ServerTestCase(unittest.TestCase):
         if not expected_md.endswith("\n"):
             expected_md += "\n"
         self.assertEqual(md_text, expected_md)
-        for heading in ("词性占比", "用词复用", "欧化句式", "非正式表达", "角色与场景倾向", "句式多样性"):
+        for heading in ("阅读口径", "文本概览", "词库画像与创作线索", "待核对问题", "原文照录", "方法与边界"):
             self.assertIn(heading, md_text)
+        for retired in ("词性占比", "用词复用", "角色与场景倾向", "五级极性", "七库"):
+            self.assertNotIn(retired, md_text)
         js_res, _ = self.call("POST", "/api/export", {"reportId": report["id"], "format": "json"})
         exported = json.loads(Path(js_res["path"]).read_text(encoding="utf-8"))
         self.assertEqual(exported, report)
@@ -2416,8 +2418,10 @@ class ServerTestCase(unittest.TestCase):
         rebuilt_text = Path(rebuilt["path"]).read_text(encoding="utf-8")
         self.assertTrue(rebuilt_text.strip())
         self.assertIn("旧版项目", rebuilt_text)
-        for heading in ("词性占比", "用词复用", "欧化句式", "非正式表达", "角色与场景倾向", "句式多样性"):
+        for heading in ("阅读口径", "文本概览", "词库画像与创作线索", "待核对问题", "原文照录", "方法与边界"):
             self.assertIn(heading, rebuilt_text)
+        for retired in ("词性占比", "用词复用", "角色与场景倾向", "五级极性", "七库"):
+            self.assertNotIn(retired, rebuilt_text)
 
         # 旧库上仍可创建新报告；旧报告仍在历史中可读
         new_report = self.create_report(title="旧库里的新报告")["report"]

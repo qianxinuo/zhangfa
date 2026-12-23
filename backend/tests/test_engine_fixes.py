@@ -18,7 +18,7 @@ import unittest
 from collections import Counter
 
 from backend import engine, lexicon_seed, samples
-from backend.tests.test_engine import _expected_score, _expected_stats
+from backend.tests.test_engine import _expected_score, _expected_stats, _legacy_view
 
 CREATED_AT = "2026-01-02T03:04:05"
 REPORT_ID = "rep_g3_fixes"
@@ -588,7 +588,8 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
 
     def test_prompt_has_report_metadata_section(self):
         demo = _demo()
-        prompt = demo["aiPrompt"]
+        # 元信息兼容格式属于旧报告；新报告改为七维快照元信息（见 test_taxonomy_v16）。
+        prompt = _legacy_view(demo)["aiPrompt"]
         for needle in (
             "## 报告元信息",
             "- 得分（score）：77 / 100",
@@ -606,8 +607,9 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
 
     def test_prompt_keeps_every_issue_and_old_false_claims_are_gone(self):
         demo = _demo()
-        prompt = demo["aiPrompt"]
-        md = demo["markdown"]
+        legacy = _legacy_view(demo)
+        prompt = legacy["aiPrompt"]
+        md = legacy["markdown"]
         self.assertIn("## 四、待改进问题", prompt)
         for issue in demo["issues"]:
             for field in ("title", "detail", "suggestion", "excerpt"):

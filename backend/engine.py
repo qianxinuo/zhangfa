@@ -4520,7 +4520,9 @@ def _report_hit_word_chars(report: Any) -> dict[str, int] | None:
     return None
 
 
-def _prompt_facets_lines(report: dict) -> list[str]:
+def _prompt_facets_lines(
+    report: dict, heading: str = "## 五、七维词库标签与创作约束（Taxonomy 2.0）"
+) -> list[str]:
     """把 facets 多维标签转成可交给大模型的创作约束（旧报告无 facets 时返回空）。"""
     data = report.get("facets")
     if not isinstance(data, dict):
@@ -4544,12 +4546,12 @@ def _prompt_facets_lines(report: dict) -> list[str]:
         lookup = labels.get(key, {})
         return "、".join(lookup.get(str(code), str(code)) for code in codes)
 
-    out: list[str] = ["", "## 五之二、七维词库标签与创作约束（Taxonomy 2.0）"]
+    out: list[str] = ["", heading]
     out.append(
         "- 说明：词库采用七维平等标注：词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性（−3 极度负面 … 0 中性 … +3 极度正面）；"
         "未标注的极性为 null，不是 0，不参与均值；复合极性由 polarityTags 单独表示，不改写数值。"
         "意象功能是逐词审定的修辞/意象机制标签，空集表示尚未找到合适标签，不是没有意象。"
-        "旧七库字段只作兼容，不再主导本报告；语境候选与短语结构仅是启发式参考，需人工复核。"
+        "语境候选与短语结构仅是启发式参考，需人工复核。"
     )
     words = data.get("words") if isinstance(data.get("words"), dict) else {}
     ranked = sorted(
@@ -4615,7 +4617,7 @@ def _prompt_facets_lines(report: dict) -> list[str]:
     if effective and effective.get("contextEnabled"):
         effective_average = effective.get("average")
         out.append(
-            f"- 语境后数值极性（仅 facets 视角，旧五级极性/评分不变）：平均 "
+            f"- 语境后数值极性：平均 "
             f"{effective_average if isinstance(effective_average, (int, float)) and not isinstance(effective_average, bool) else '—'}，"
             f"候选修正计入 {effective.get('adjusted', 0)} 处；仍只按已标定词次计算。"
         )
@@ -4624,7 +4626,7 @@ def _prompt_facets_lines(report: dict) -> list[str]:
         items = [item for item in (context.get("items") or []) if isinstance(item, dict)]
         out.append(
             f"- 语境修正（AI 语境分析开关=开启；本地规则候选 {context.get('candidateCount', len(items))} 条，"
-            f"计入 facets 语境后极性 {effective.get('adjusted', 0)} 处，不写回旧五级极性/评分；未调用外部模型）："
+            f"计入语境后极性 {effective.get('adjusted', 0)} 处；未调用外部模型）："
             "以下仅为基础极性的候选修正，必须结合上下文复核。"
         )
         for item in items[:12]:
@@ -4658,8 +4660,8 @@ def _prompt_facets_lines(report: dict) -> list[str]:
         modifier_count = sum(int(row.get("count", 0) or 0) for row in counts if row.get("code") == "modifier_head")
         if modifier_count:
             out.append(
-                f"- 下划线/句法约束：旧界面的「实线」表示正面极性，并非「偏正短语」；若本轮改写明确要求偏正结构，可参考以上 {modifier_count} 处偏正短语候选，"
-                "但不要把所有实线词或普通名词强行改成偏正短语，也不要新增原文没有的信息。"
+                f"- 下划线/句法约束：若本轮改写明确要求偏正结构，可参考以上 {modifier_count} 处偏正短语候选，"
+                "但不要把普通名词强行改成偏正短语，也不要新增原文没有的信息。"
             )
     speech_counts: dict[str, int] = {}
     for line in report.get("dialogueLines") or []:
@@ -4678,9 +4680,151 @@ def _prompt_facets_lines(report: dict) -> list[str]:
     return out
 
 
+_V16_LEGACY_ISSUE_RE = re.compile(
+    r"^(?:share_[a-z_]+|sentiment_share|word_repeat_(?:share|count)|polarity_character|polarity_scene)$"
+)
+
+
+def _is_v16_report(report: dict) -> bool:
+    facets = report.get("facets")
+    return isinstance(facets, dict) and str(facets.get("schemaVersion") or "").startswith("2.0")
+
+
+def _v16_issues(report: dict) -> list[dict]:
+    """只保留不依赖已退役七库分类和五级极性的写作问题。"""
+    rows = report.get("issues") if isinstance(report.get("issues"), list) else []
+    return [
+        issue
+        for issue in rows
+        if isinstance(issue, dict)
+        and not _V16_LEGACY_ISSUE_RE.match(str(issue.get("code") or ""))
+    ]
+
+
+def _v16_prompt(report: dict, project: Any = None) -> str:
+    """v1.6 的 AI Prompt：主口径只有七维词库，不附带已退役体系。"""
+    r = report
+    facets = r.get("facets") if isinstance(r.get("facets"), dict) else {}
+    summary = facets.get("summary") if isinstance(facets.get("summary"), dict) else {}
+    coverage = summary.get("coverage") if isinstance(summary.get("coverage"), dict) else {}
+    polarity = summary.get("polarity") if isinstance(summary.get("polarity"), dict) else {}
+    meta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+    title = str(r.get("projectTitle") or r.get("title") or DEFAULT_TITLE)
+    chapter = str(r.get("chapterLabel") or "")
+    article = str(r.get("articleSnapshot") or "")
+    characters = r.get("characters") if isinstance(r.get("characters"), list) else []
+    stats = r.get("stats") if isinstance(r.get("stats"), dict) else {}
+    facets_version = str(facets.get("taxonomyVersion") or "2.0")
+    prompt_version = str(r.get("engineVersion") or meta.get("version") or ENGINE_VERSION)
+    generated_at = str(r.get("generatedAt") or r.get("createdAt") or "未知")
+    hit_count = int(coverage.get("markCount", summary.get("markCount", 0)) or 0)
+    mapped = int(coverage.get("mappedHits", 0) or 0)
+    unmapped = int(coverage.get("unmappedHits", 0) or 0)
+
+    out: list[str] = [
+        "你是一位严谨的中文小说编辑与词库审校专家。下面是一份由「章法」生成的七维词库审校快照。",
+        "请按词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性七个维度核对文本，并给出克制、可执行的改写建议。",
+        "硬性要求：不得编造原文没有的人物、情节、设定与时间线；不得改变叙述人称；不要用标签反推原文未写出的设定；只针对确有依据的表达动笔。",
+        "",
+        "## 报告元信息",
+        f"- 引擎版本（engineVersion）：{prompt_version}",
+        f"- 生成时间（generatedAt）：{generated_at}",
+        f"- 词库版本（taxonomyVersion）：{facets_version}",
+        f"- 报告格式：七维词库快照（schema {facets.get('schemaVersion', '2.0')}）",
+        "",
+        "## 一、作品信息",
+        f"- 标题：《{title}》",
+    ]
+    if chapter:
+        out.append(f"- 章节：{chapter}")
+    out.append(f"- 字数：{r.get('wordCount', 0)} 字；段落：{r.get('paragraphCount', 0)} 段")
+    out.append(f"- 配置角色：{'、'.join(str(c.get('name', '')) for c in characters if isinstance(c, dict)) or '（未配置）'}")
+    out.extend(
+        [
+            "",
+            "## 二、审校目标与口径",
+            "- 七维词库不是打分表，也不是硬性配额：每个维度用于核对表达方向、描写支撑与意象修辞是否合意。",
+            "- 每维允许多标签；中性数值极性是“已标定为 0”，未标注是 null。null 不按 0 计、不参与均值，也不要替它补标签。",
+            "- 发现词库缺口时，只提出候选词和待复核建议，不要把自动映射或启发式候选当作定论。",
+            "",
+            "## 三、实测数据",
+            f"- 文本：正文 {r.get('wordCount', 0)} 字、{r.get('paragraphCount', 0)} 段；对白 {stats.get('dialogueCount', 0)} 句 / {stats.get('dialogueChars', 0)} 字，非对白 {stats.get('nonDialogueChars', 0)} 字。",
+            f"- 七维词库命中 {hit_count} 次，涉及 {summary.get('uniqueWords', 0)} 个不同词；已映射 {mapped} 处，未映射 {unmapped} 处，映射覆盖率 {coverage.get('taggedRate', 0)}%。",
+        ]
+    )
+    for key, label in (
+        ("pos", "词性"),
+        ("descriptionObjects", "描写对象"),
+        ("domains", "客观领域"),
+        ("domainSubdomains", "领域细分"),
+        ("imageryFunctions", "意象功能"),
+        ("aestheticTones", "美学基调"),
+    ):
+        rows = summary.get(key) if isinstance(summary.get(key), list) else []
+        rows = [row for row in rows if isinstance(row, dict)]
+        if rows:
+            out.append(
+                f"- {label}分布（多标签，可重叠）："
+                + "、".join(
+                    f"{row.get('label', row.get('code'))} {row.get('count', 0)} 处（{row.get('share', 0)}%）"
+                    for row in rows
+                )
+            )
+    distribution = polarity.get("distribution") if isinstance(polarity.get("distribution"), list) else []
+    average = polarity.get("average")
+    if distribution:
+        out.append(
+            "- 数值极性分布："
+            + "、".join(
+                f"{row.get('label', row.get('code'))}({int(row.get('value', 0)):+d}) {row.get('count', 0)} 处"
+                for row in distribution
+                if isinstance(row, dict)
+            )
+            + f"；已标定 {polarity.get('rated', 0)} 处，未标注 {polarity.get('unrated', 0)} 处不参与均值；"
+            + f"均值 {average if isinstance(average, (int, float)) and not isinstance(average, bool) else '—'}。"
+        )
+    else:
+        out.append("- 数值极性：本报告没有可列出的数值极性分布。")
+    out.append(
+        f"- 标签覆盖：已映射 {mapped} / {hit_count} 处，未命中 {unmapped} 处。未命中词不得猜测标签，可在建议中作为“词库待补词”单列。"
+    )
+
+    out.extend(["", "## 四、待核对问题"])
+    v16_issues = _v16_issues(r)
+    if v16_issues:
+        for index, issue in enumerate(v16_issues, 1):
+            out.append(f"{index}. [{SEVERITY_LABELS.get(issue.get('severity'), issue.get('severity'))}] {issue.get('title', '')}")
+            out.append(f"   - 详情：{issue.get('detail', '')}")
+            if issue.get("excerpt"):
+                out.append(f"   - 原文片段：「{issue.get('excerpt', '')}」")
+            if issue.get("paragraphIndex") is not None:
+                out.append(f"   - 位置：第 {int(issue.get('paragraphIndex', 0)) + 1} 段")
+            out.append(f"   - 建议：{issue.get('suggestion', '')}")
+    else:
+        out.append("本次没有独立写作检查项待核对。请围绕七维词库命中与词库缺口做复核，不要凭空制造问题。")
+
+    out.extend(_prompt_facets_lines(r))
+    out.extend(["", "## 六、原文", article if article else "（空）", ""])
+    out.extend(
+        [
+            "## 七、请完成",
+            "1. 逐条复核「四、待核对问题」是否成立；若认为误报，说明依据，不要硬改。",
+            "2. 按七维标签核对最有代表性的命中词：它在本句承担何种修辞、领域或氛围作用；标注与语境不符时说明理由。",
+            "3. 对已开启的语境修正候选逐条复核，区分本地规则候选与人工判断；不要擅自为未标注项补极性。",
+            "4. 列出可能仍影响理解或风格的未命中词，作为词库待补候选并说明建议标签及文本依据；不要为了覆盖率把词强塞进某类。",
+            "5. 如需改写，给出「原文 → 改写」对照，只改必要字句，保留人物、情节、时间线与叙述人称。",
+            "6. 用 Markdown 返回：① 问题复核表；② 有文本依据的七维观察；③ 可选的修改对照；④ 词库缺口候选（仅建议）；⑤ 仍需作者确认的事项。",
+            "7. 不要重写全文，不要用综合得分或数量配额给作品下结论。",
+        ]
+    )
+    return "\n".join(out)
+
+
 def build_ai_prompt(report: Any, project: Any = None) -> str:
     """构造可直接交给另一模型的复审 Prompt。"""
     r = report if isinstance(report, dict) else {}
+    if _is_v16_report(r):
+        return _v16_prompt(r, project)
     title = str(r.get("projectTitle") or r.get("title") or DEFAULT_TITLE)
     chapter = str(r.get("chapterLabel") or "")
     article = str(r.get("articleSnapshot") or "")
@@ -5136,8 +5280,10 @@ def build_ai_prompt(report: Any, project: Any = None) -> str:
     return "\n".join(out)
 
 
-def _markdown_facets_lines(report: dict) -> list[str]:
-    """把 facets 写成 Markdown 的第十七节；旧报告没有 facets 时返回空。"""
+def _markdown_facets_lines(
+    report: dict, heading: str = "## 十七、七维词库标签与创作约束（Taxonomy 2.0）"
+) -> list[str]:
+    """把 facets 写成 Markdown 章节；旧报告没有 facets 时返回空。"""
     data = report.get("facets")
     if not isinstance(data, dict):
         return []
@@ -5167,12 +5313,12 @@ def _markdown_facets_lines(report: dict) -> list[str]:
         lookup = labels.get(key, {})
         return "、".join(lookup.get(str(code), str(code)) for code in codes)
 
-    lines: list[str] = ["## 十七、七维词库标签与创作约束（Taxonomy 2.0）", ""]
+    lines: list[str] = [heading, ""]
     note = data.get("note")
     lines.append(
         "> 七维词库画像：词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性七维平权，"
         "每个词可同时命中多个标签。意象功能是逐词审定的修辞机制；未标注的数值极性为 null，不按 0 计入均值，"
-        "复合极性标签单独展示。旧七库字段仅作兼容，不改变旧评分口径；语境修正与短语结构均为启发式候选，需人工复核。"
+        "复合极性标签单独展示。语境修正与短语结构均为启发式候选，需人工复核。"
     )
     lines.append("")
     if dim_rows:
@@ -5253,7 +5399,7 @@ def _markdown_facets_lines(report: dict) -> list[str]:
     if effective and effective.get("contextEnabled"):
         effective_average = effective.get("average")
         lines.append(
-            f"- 语境后数值极性（仅 facets 视角，旧五级极性/评分不变）：平均 "
+            f"- 语境后数值极性：平均 "
             f"{effective_average if isinstance(effective_average, (int, float)) and not isinstance(effective_average, bool) else '—'}，"
             f"候选修正计入 {effective.get('adjusted', 0)} 处。"
         )
@@ -5265,7 +5411,7 @@ def _markdown_facets_lines(report: dict) -> list[str]:
     if context.get("enabled"):
         lines.append(
             f"AI 语境分析开关已开启：本地规则候选 {context.get('candidateCount', 0)} 条，"
-            f"计入 facets 语境后极性 {effective.get('adjusted', 0)} 处，不写回旧五级极性/评分。"
+            f"计入语境后极性 {effective.get('adjusted', 0)} 处。"
             "未调用外部大模型、未联网；以下仅为基础极性的候选修正，必须人工复核。"
         )
         lines.append("")
@@ -5318,7 +5464,7 @@ def _markdown_facets_lines(report: dict) -> list[str]:
 
     lines.append("### 创作约束提示")
     lines.append("")
-    lines.append("- 旧界面的「实线」表示正面极性，不是「偏正短语」；偏正短语候选只作句法参考，不替代人工判断。")
+    lines.append("- 偏正短语候选只作句法参考，不替代人工判断。")
     speech_counts: dict[str, int] = {}
     for line in report.get("dialogueLines") or []:
         if isinstance(line, dict):
@@ -5401,9 +5547,99 @@ def _md_polarity_notes(profiles: Any) -> list[str]:
     return out
 
 
+def _v16_markdown(report: dict) -> str:
+    """v1.6 的 Markdown 导出：以七维词库快照为唯一主报告。"""
+    r = report
+    facets = r.get("facets") if isinstance(r.get("facets"), dict) else {}
+    summary = facets.get("summary") if isinstance(facets.get("summary"), dict) else {}
+    coverage = summary.get("coverage") if isinstance(summary.get("coverage"), dict) else {}
+    polarity = summary.get("polarity") if isinstance(summary.get("polarity"), dict) else {}
+    meta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+    stats = r.get("stats") if isinstance(r.get("stats"), dict) else {}
+    title = str(r.get("projectTitle") or r.get("title") or DEFAULT_TITLE)
+    chapter = str(r.get("chapterLabel") or "")
+    article = str(r.get("articleSnapshot") or "")
+    engine = meta.get("engine") or ENGINE_NAME
+    version = meta.get("version") or r.get("engineVersion") or ENGINE_VERSION
+    subtitle_parts: list[str] = []
+    if chapter:
+        subtitle_parts.append(chapter)
+    if r.get("createdAt"):
+        subtitle_parts.append(f"审校时间 {r.get('createdAt')}")
+    subtitle_parts.append(f"引擎 {engine} v{version}")
+    subtitle_parts.append(f"词库 Taxonomy {facets.get('taxonomyVersion', '2.0')}")
+    hit_count = int(coverage.get("markCount", summary.get("markCount", 0)) or 0)
+    mapped = int(coverage.get("mappedHits", 0) or 0)
+    unmapped = int(coverage.get("unmappedHits", 0) or 0)
+    average = polarity.get("average")
+    average_text = str(average) if isinstance(average, (int, float)) and not isinstance(average, bool) else "—"
+
+    lines: list[str] = [
+        f"# 《{title}》七维词库审校报告",
+        "",
+        "> " + " · ".join(subtitle_parts),
+        "",
+        "## 一、阅读口径",
+        "",
+        "本报告以七维词库快照为主口径：词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性。",
+        "每个词可以同时命中多个标签；标签用于辅助阅读、改写和提出词库缺口，不是评分，也不设硬性配额。",
+        "数值极性范围为 −3…+3；未标注是 null，不按 0 计、不参与均值；复合极性另见 polarityTags。",
+        "语境修正与短语结构是本地启发式候选，必须结合原文人工复核。",
+        "",
+        "## 二、文本概览",
+        "",
+        "| 指标 | 数值 |",
+        "| --- | --- |",
+        f"| 字数 | {r.get('wordCount', 0)} 字 |",
+        f"| 段落 | {r.get('paragraphCount', 0)} 段 |",
+        f"| 对白 | {stats.get('dialogueCount', 0)} 句 / {stats.get('dialogueChars', 0)} 字 |",
+        f"| 非对白 | {stats.get('nonDialogueChars', 0)} 字 |",
+        f"| 七维词库命中 | {hit_count} 次 / {summary.get('uniqueWords', 0)} 个不同词 |",
+        f"| 已映射 / 未映射 | {mapped} / {unmapped} 处 |",
+        f"| 映射覆盖率 | {coverage.get('taggedRate', 0)}% |",
+        f"| 已标定 / 未标注极性 | {polarity.get('rated', 0)} / {polarity.get('unrated', 0)} 处 |",
+        f"| 数值极性均值（仅已标定） | {average_text} |",
+        "",
+    ]
+    lines.extend(_markdown_facets_lines(r, heading="## 三、词库画像与创作线索"))
+
+    lines.extend(["## 四、待核对问题", ""])
+    issues = _v16_issues(r)
+    if issues:
+        for index, issue in enumerate(issues, 1):
+            severity = SEVERITY_LABELS.get(issue.get("severity"), issue.get("severity"))
+            lines.append(f"### {index}. [{severity}] {issue.get('title', '')}")
+            lines.append("")
+            lines.append(f"- 详情：{issue.get('detail', '')}")
+            if issue.get("excerpt"):
+                lines.append(f"- 原文片段：「{issue.get('excerpt', '')}」")
+            if issue.get("paragraphIndex") is not None:
+                lines.append(f"- 位置：第 {int(issue.get('paragraphIndex', 0)) + 1} 段")
+            lines.append(f"- 建议：{issue.get('suggestion', '')}")
+            lines.append("")
+    else:
+        lines.extend(["本次没有独立写作检查项待核对。", ""])
+
+    lines.extend(["## 五、原文照录", "", article if article else "（空）", ""])
+    lines.extend(
+        [
+            "## 六、方法与边界",
+            "",
+            "- 命中次数按词条出现次数计，不是字数；同一词可能命中多个维度，维度占比不互斥。",
+            "- 已映射只表示词条在词库中存在；未映射词应作为待补候选，不应强行归入现有类别。",
+            "- 分类与极性来自受控词表与逐词标注，仍可能有时代、体裁或语境误差；请以原文证据为准。",
+            "- 语境修正候选与短语结构仅作初筛，不是外部模型判断；作者应逐条确认后再采用。",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def build_markdown(report: Any) -> str:
     """把 Report 渲染为可导出的 Markdown 审校报告。"""
     r = report if isinstance(report, dict) else {}
+    if _is_v16_report(r):
+        return _v16_markdown(r)
     title = str(r.get("projectTitle") or r.get("title") or DEFAULT_TITLE)
     chapter = str(r.get("chapterLabel") or "")
     meta = r.get("meta") if isinstance(r.get("meta"), dict) else {}

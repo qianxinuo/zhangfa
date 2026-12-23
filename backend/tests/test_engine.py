@@ -41,6 +41,16 @@ POLARITY_LABELS = {
     "weak_negative": "弱负面",
     "strong_negative": "强负面",
 }
+
+def _legacy_view(report):
+    """v1.6 起新报告不再展示旧五级/七库口径；旧报告兼容路径用无 facets 的视图验证。"""
+    view = copy.deepcopy(report)
+    view["facets"] = None
+    view["aiPrompt"] = engine.build_ai_prompt(view)
+    view["markdown"] = engine.build_markdown(view)
+    return view
+
+
 WORD_CLASSES = {"动词", "形容词", "副词", "名词", "量词", "代词", "介词/方位词", "拟声词"}
 SPAN_KINDS = {"dialogue", "narration", "action", "modality", "scene"}
 REPORT_KEYS = {
@@ -955,6 +965,10 @@ class EngineTestCase(unittest.TestCase):
         self.assertEqual(prompt, engine.build_ai_prompt(report))
         self.assertEqual(prompt, engine.build_ai_prompt(report, project))
         self.assertEqual(markdown, engine.build_markdown(report))
+        # 旧报告（无 facets）的兼容导出仍走旧格式；新报告见 v16 报告契约测试。
+        legacy = _legacy_view(report)
+        prompt = legacy["aiPrompt"]
+        markdown = legacy["markdown"]
         for needle in (
             "雾港来信",
             "第一章 · 潮声",
@@ -2308,7 +2322,7 @@ class EngineV2TestCase(unittest.TestCase):
             report_id="rep_v2_prompt",
             created_at="2026-01-02T03:04:05",
         )
-        prompt = report["aiPrompt"]
+        prompt = _legacy_view(report)["aiPrompt"]
         self.assertIn("- 词性占比：正面词 25%、中性词 55%、负面词 20%", prompt)
         self.assertIn(
             "用词复用：单类词频占比 ≤25%（已启用；只统计长度 ≥2 的词，单类命中 ≥4 次才评估）；"
@@ -2345,7 +2359,7 @@ class EngineV2TestCase(unittest.TestCase):
         # 旧的语言校验 3 权重已不再作为「语言校验 25%」出现。
         self.assertNotIn("语言校验 25%", prompt)
 
-        markdown = report["markdown"]
+        markdown = _legacy_view(report)["markdown"]
         self.assertIn("## 五、词性占比", markdown)
         self.assertIn("| 情感倾向 | 启用 | 目标 | 实测 | 偏差 | 命中次数 | 判定 | 说明 |", markdown)
         self.assertIn("| 正面 | 是 | 25% | 12% | -13pp | 10 | 未通过 | 命中 10 次 · 占已启用命中 12% |", markdown)
@@ -2375,13 +2389,16 @@ class EngineV2TestCase(unittest.TestCase):
         # 导出口径与报告页字段一致：每一行语言校验都能在 markdown 的表里找到对应用词。
         self.assertEqual(len(report["languageChecks"]), 6)
         headings = [line for line in markdown.splitlines() if line.startswith("## ")]
-        self.assertEqual(len(headings), 17)  # 十七个一级章节（新增多维标签），无重复/缺失
+        # 旧报告兼容视图没有 facets 数据，因此不再伪造第 17 章；七维报告走独立的六章格式。
+        self.assertEqual(len(headings), 16)
 
         # 欧化低置信度命中的 prompt / markdown（含例句与定位）：4.1.0 起「当……时」只作提示、不计分；
         # 开启 allowInformal 时展示宽松口径说明，但校验结论与得分不变。
         one = "林夏说：“当他走进房间时，房间里一片寂静。”"
         strict = self.v2_report(one, V2_NEUTRAL_ROOM_LEXICON)
         allowed = self.v2_report(one, V2_NEUTRAL_ROOM_LEXICON, rules={"allowInformal": True})
+        strict = _legacy_view(strict)
+        allowed = _legacy_view(allowed)
         self.assertIn(
             "- 欧化检出摘要：检出 1 处：当……时 1；其中低置信度提示 1 处，仅提示、不计分，本次校验按通过处理。",
             strict["aiPrompt"],
@@ -2407,6 +2424,7 @@ class EngineV2TestCase(unittest.TestCase):
         over_project["characters"] = []
         over_project["repetition"] = {**over_project["repetition"], "shareLimit": 20, "countLimit": 5}
         over = engine.analyze(over_project, V2_ADV_LEXICON, report_id="rep_v2_over", created_at="2026-01-02T03:04:05")
+        over = _legacy_view(over)
         over_prompt = over["aiPrompt"]
         self.assertIn("复用超限词及近义建议：", over_prompt)
         self.assertIn("- 单类词频占比：「动作·飞快」64%（7/11，上限 20%）→ 近义建议：缓缓、轻轻、迅速、渐渐", over_prompt)
@@ -3912,7 +3930,7 @@ class EngineV3TestCase(unittest.TestCase):
         ):
             self.assertIn(needle, method_note)
 
-        markdown = report["markdown"]
+        markdown = _legacy_view(report)["markdown"]
         headings = [line for line in markdown.splitlines() if line.startswith("## ")]
         self.assertEqual(
             headings,
@@ -3933,7 +3951,6 @@ class EngineV3TestCase(unittest.TestCase):
                 "## 十四、修改建议",
                 "## 十五、原文照录",
                 "## 十六、方法与口径",
-                "## 十七、七维词库标签与创作约束（Taxonomy 2.0）",
             ],
         )
         # 新章节插在旧「非正式表达」之后、「待改进问题」之前；旧章节语义仍在。
@@ -3968,7 +3985,7 @@ class EngineV3TestCase(unittest.TestCase):
         ):
             self.assertIn(needle, markdown)
 
-        prompt = report["aiPrompt"]
+        prompt = _legacy_view(report)["aiPrompt"]
         for needle in (
             "5 级极性（强正面 / 弱正面 / 中性 / 弱负面 / 强负面）",
             "7 库 / 7 词性：形容词、动词、名词、副词、量词、介词·方位词、拟声词",
@@ -4169,7 +4186,7 @@ class EngineV3TestCase(unittest.TestCase):
         self.assertEqual(len(report["tags"]), 7)
         self.assertEqual([tag["category"] for tag in report["tags"]], list(CATEGORIES))
         self.assertEqual(sum(tag["hits"] for tag in report["tags"]), 106)
-        self.assertIn("未归属带极性词", report["markdown"])
+        self.assertIn("未归属带极性词", _legacy_view(report)["markdown"])
 
 
 class EngineV4TestCase(unittest.TestCase):
@@ -4940,8 +4957,9 @@ class EngineV4TestCase(unittest.TestCase):
             created_at="2026-01-02T03:04:05",
         )
         self.assertEqual(report["meta"]["version"], "4.4.0")
-        md = report["markdown"]
-        prompt = report["aiPrompt"]
+        legacy = _legacy_view(report)
+        md = legacy["markdown"]
+        prompt = legacy["aiPrompt"]
         for needle in (
             "## 九、角色与场景倾向",
             "### 角色倾向",

@@ -125,6 +125,10 @@ const SECTIONS = [
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]['id'];
+// v1.6 起，报告只导航到不依赖旧七库/五级极性的章节。
+const V16_SECTION_IDS = new Set<SectionId>([
+  'report-overview', 'report-language', 'report-facets', 'report-annotations', 'report-issues', 'report-prompt',
+]);
 type ExportFormat = 'md' | 'json';
 type IssueFilter = 'all' | IssueSeverity;
 
@@ -1717,8 +1721,20 @@ function normalizeReport(report: Report): NormalizedReport {
   const rules = normalizeRuleList(report.ruleChecks);
   const ruleCounts = tallyRules(rules);
 
-  /* ---- language checks (optional on reports generated before v2) ---- */
-  const languageRules = normalizeRuleList(report.languageChecks);
+  /* ---- language checks (optional on reports generated before v2) ----
+   * v1.6 no longer presents checks that depend on the retired seven-library
+   * categories or the five-grade polarity model. Keep only the independent
+   * sentence-level checks whose evidence can still be read from the text.
+   */
+  const legacyLanguageKeys = new Set([
+    'sentiment_share',
+    'word_repeat_share',
+    'word_repeat_count',
+    'polarity',
+  ]);
+  const languageRules = normalizeRuleList(report.languageChecks).filter(
+    (rule) => !legacyLanguageKeys.has(rule.key),
+  );
   const languageCounts = tallyRules(languageRules);
   const informal = normalizeInformal(report.informal);
   const languageLegacy =
@@ -1735,8 +1751,9 @@ function normalizeReport(report: Report): NormalizedReport {
   const sentenceDiversity = normalizeDiversity(report.sentenceDiversity, dialogueLines);
 
   /* ---- issues ---- */
+  const legacyIssueCodes = /^(?:share_[a-z_]+|sentiment_share|word_repeat_(?:share|count)|polarity_character|polarity_scene)$/;
   const rawIssues = (Array.isArray(report.issues) ? report.issues : []).filter(
-    (issue) => !!issue && typeof issue === 'object',
+    (issue) => !!issue && typeof issue === 'object' && !legacyIssueCodes.test(text(issue.code).trim()),
   );
   const issues: NormalizedIssue[] = rawIssues
     .map((raw, i) => {
@@ -2087,11 +2104,21 @@ const RING_TICKS = Array.from({ length: 48 }, (_, i) => {
   };
 });
 
-function ScoreRing({ score }: { score: number }) {
+function ScoreRing({
+  score,
+  label = '审校得分',
+  unit = '/ 100',
+  ariaLabel,
+}: {
+  score: number;
+  label?: string;
+  unit?: string;
+  ariaLabel?: string;
+}) {
   const safeScore = Math.round(clamp(num(score, 0), 0, 100));
   const dash = (safeScore / 100) * RING_CIRCUMFERENCE;
   return (
-    <div className="report-ring" role="img" aria-label={`审校得分 ${safeScore} 分，满分 100 分`}>
+    <div className="report-ring" role="img" aria-label={ariaLabel ?? `审校得分 ${safeScore} 分，满分 100 分`}>
       <svg viewBox="0 0 200 200" aria-hidden="true" focusable="false">
         {RING_TICKS.map((tick, i) => (
           <line
@@ -2115,9 +2142,9 @@ function ScoreRing({ score }: { score: number }) {
         <circle className="report-ring__inner" cx="100" cy="100" r="73" />
       </svg>
       <div className="report-ring__center" aria-hidden="true">
-        <span className="report-ring__label">审校得分</span>
+        <span className="report-ring__label">{label}</span>
         <span className="report-ring__num">{safeScore}</span>
-        <span className="report-ring__unit">/ 100</span>
+        <span className="report-ring__unit">{unit}</span>
       </div>
     </div>
   );
@@ -2426,7 +2453,7 @@ function ReportNav({ active, onJump }: { active: SectionId; onJump: (id: Section
           role="group"
           aria-label="章节列表"
         >
-          {SECTIONS.map((section, index) => {
+          {SECTIONS.filter((section) => V16_SECTION_IDS.has(section.id)).map((section, index) => {
             const isActive = active === section.id;
             return (
               <button
@@ -2464,20 +2491,33 @@ function ReportNav({ active, onJump }: { active: SectionId; onJump: (id: Section
 /* ------------------------------------------------------------------ */
 
 function ReportHero({ data }: { data: NormalizedReport }) {
-  const copy = VERDICT_COPY[data.verdict];
-  const tone: BadgeTone = VERDICT_TONE[data.verdict];
-  const checkTotal = data.stats.pass + data.stats.warn + data.stats.fail;
-  const issueNote =
-    data.issueCounts.error > 0
-      ? `必须处理 ${data.issueCounts.error} 项`
-      : data.issueCounts.total > 0
-        ? '无必须处理项'
-        : '本次未见问题';
-  const checkNote = checkTotal > 0 ? `提醒 ${fmtInt(data.stats.warn)} · 未通过 ${fmtInt(data.stats.fail)}` : '本次未设检查项';
+  const facetSummary = data.facets?.summary as any;
+  const coverage = facetSummary?.coverage ?? null;
+  const polarity = facetSummary?.polarity ?? null;
+  const hitCount = Number.isFinite(Number(coverage?.markCount))
+    ? Number(coverage.markCount)
+    : data.stats.totalHits;
+  const mappedHits = Number(coverage?.mappedHits ?? 0);
+  const unmappedHits = Number(coverage?.unmappedHits ?? 0);
+  const taggedRate = hitCount > 0 ? Math.round((mappedHits / hitCount) * 1000) / 10 : 0;
+  const ratedCount = Number(polarity?.rated ?? 0);
+  const unratedCount = Number(polarity?.unrated ?? 0);
+  const polarityAverage = polarity?.average == null ? '—' : String(polarity.average);
   const paragraphNote = data.paragraphs.length > 0 ? `已标注 ${data.paragraphs.length} 段` : '暂无逐段标注';
-  const hitsNote = data.isV3
-    ? `七类词库合计 · 带极性 ${fmtInt(data.polarityHits)} 次`
-    : '四类词库合计（旧版口径）';
+  const highlights: string[] = [];
+  const slices: Array<[string, string]> = [
+    ['domains', '客观领域'],
+    ['descriptionObjects', '描写对象'],
+    ['aestheticTones', '美学基调'],
+    ['pos', '词性'],
+  ];
+  for (const [key, title] of slices) {
+    const rows = facetSummary?.[key];
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows.slice(0, 2)) {
+      if (row?.label) highlights.push(`${title} · ${row.label} ${fmtInt(row.count ?? 0)} 次`);
+    }
+  }
 
   const items: Array<{ label: string; value: string; unit: string; note: string }> = [
     {
@@ -2487,21 +2527,21 @@ function ReportHero({ data }: { data: NormalizedReport }) {
       note: `对话 ${fmtInt(data.stats.dialogueChars)} 字 · 非对话 ${fmtInt(data.stats.nonDialogueChars)} 字`,
     },
     { label: '段落', value: fmtInt(data.stats.paragraphCount), unit: '段', note: paragraphNote },
-    { label: '对话', value: fmtInt(data.stats.dialogueCount), unit: '句', note: '含引号与冒号对白' },
-    { label: '命中词条', value: fmtInt(data.stats.totalHits), unit: '次', note: hitsNote },
-    { label: '问题条目', value: fmtInt(data.issueCounts.total), unit: '项', note: issueNote },
-    { label: '检查通过', value: fmtInt(data.stats.pass), unit: '项', note: checkNote },
+    { label: '七维命中', value: fmtInt(hitCount), unit: '次', note: `${fmtInt(facetSummary?.uniqueWords ?? 0)} 个不同词` },
+    { label: '已标定极性', value: fmtInt(ratedCount), unit: '次', note: `均值 ${polarityAverage} · 仅计已标定项` },
+    { label: '未标注极性', value: fmtInt(unratedCount), unit: '次', note: 'null 不按 0 计 · 不参与均值' },
+    { label: '映射覆盖', value: `${taggedRate}`, unit: '%', note: `未命中 ${fmtInt(unmappedHits)} 次 · 可补录登记表` },
   ];
 
   return (
     <section
       id="report-overview"
-      className={cn('report-hero', `report-hero--${data.verdict}`)}
+      className="report-hero report-hero--v16"
       aria-labelledby="report-hero-title"
     >
       <div className="report-hero__wash" aria-hidden="true" />
       <div className="report-hero__ornament" aria-hidden="true">
-        {copy.ornament}
+        七
       </div>
       <div className="report-hero__top">
         <div className="report-hero__kicker">
@@ -2509,38 +2549,49 @@ function ReportHero({ data }: { data: NormalizedReport }) {
             01
           </span>
           <span className="report-hero__kicker-line" aria-hidden="true" />
-          <span>总评 · EDITOR&apos;S VERDICT</span>
+          <span>七维词库快照 · TAXONOMY 2.0</span>
         </div>
         <span className="report-hero__stamp">
-          {data.issueCounts.total === 0 ? '通篇清朗' : `待改进 ${data.issueCounts.total} 项`}
+          {data.facets?.schemaVersion?.startsWith('2.0') ? '七维口径 · v1.6' : '旧版快照 · 建议重新审校'}
         </span>
       </div>
 
       <div className="report-hero__grid">
         <div className="report-hero__score">
-          <ScoreRing score={data.score} />
-          <p className="report-hero__score-cap">满分 100 分 · 得分与结论由本次检查自动生成</p>
+          <ScoreRing
+            score={taggedRate}
+            label="词库映射"
+            unit="%"
+            ariaLabel={`七维标签映射覆盖 ${taggedRate}%`}
+          />
+          <p className="report-hero__score-cap">
+            已映射 {fmtInt(mappedHits)} / {fmtInt(hitCount)} 处 · 只展示可复算的映射结果
+          </p>
         </div>
         <div className="report-hero__verdict">
           <div className="report-hero__badge-row">
-            <Badge tone={tone} dot size="md">
-              审校结论 · {data.verdictLabel}
+            <Badge tone="info" dot size="md">
+              七维词库报告 · Taxonomy 2.0
             </Badge>
             <span className="report-hero__badge-sep" aria-hidden="true" />
-            <span className="report-hero__verdict-en">{VERDICT_EN[data.verdict]}</span>
+            <span className="report-hero__verdict-en">SEVEN-DIMENSION LEXICON</span>
           </div>
           <h2 className="report-hero__headline" id="report-hero-title">
-            {copy.headline}
+            {data.facets ? '从七维词库看这一章' : '这份报告还没有七维快照'}
           </h2>
-          <p className="report-hero__summary">{data.summary}</p>
-          {data.strengths.length > 0 && (
+          <p className="report-hero__summary">
+            {data.facets
+              ? `本篇共 ${fmtInt(data.stats.wordCount)} 字、${fmtInt(data.stats.paragraphCount)} 段。七维词库命中 ${fmtInt(hitCount)} 次，涉及 ${fmtInt(facetSummary?.uniqueWords ?? 0)} 个不同词；已标定极性 ${fmtInt(ratedCount)} 处，未标注 ${fmtInt(unratedCount)} 处（不按 0 计，均值为 ${polarityAverage}）。不再用旧七库、旧五级或综合得分给作品下结论。`
+              : '旧版报告没有保存七维标签、极性与画像。请回到审校台重新审校；旧七库、旧五级与旧评分不会在这里继续展示。'}
+          </p>
+          {highlights.length > 0 && (
             <div className="report-strengths">
               <div className="report-strengths__title">
                 <Sparkles size={13} aria-hidden="true" />
-                <span>值得保留的亮处</span>
+                <span>本次词库速写 · 仅列命中靠前的切片</span>
               </div>
               <ul className="report-strengths__list">
-                {data.strengths.map((item, index) => (
+                {highlights.map((item, index) => (
                   <li key={`${index}-${item.slice(0, 12)}`}>
                     <CircleCheck size={15} aria-hidden="true" />
                     <span>{item}</span>
@@ -3571,12 +3622,9 @@ function LanguageSection({ data }: { data: NormalizedReport }) {
   const {
     languageRules,
     languageCounts,
-    sentimentCheck,
-    repetition,
     europeanized,
     informal,
     languageLegacy,
-    polarityCheck,
     sentenceDiversity,
   } = data;
   const totalChecks = languageCounts.pass + languageCounts.warn + languageCounts.fail;
@@ -3593,7 +3641,7 @@ function LanguageSection({ data }: { data: NormalizedReport }) {
         kicker="LANGUAGE CHECK · 语言校验"
         icon={<Languages size={20} />}
         title="语言校验"
-        description="把“读起来顺不顺”拆成可复核的几件事：占比、复用、欧化句式与口语痕迹。"
+        description="只保留不依赖旧七库分类的句面检查：欧化句式、口语痕迹与句式多样性；不再统计旧五级情绪占比。"
         aside={
           languageRules.length > 0 ? (
             <span className="report-sec-count">
@@ -3605,7 +3653,7 @@ function LanguageSection({ data }: { data: NormalizedReport }) {
 
       {languageLegacy && (
         <Notice tone="info">
-          这份报告生成于「语言校验」上线之前，尚未记录词性占比、用词复用、欧化句式、非正式表达、角色与场景倾向、句式多样性数据。重新审校一次，即可获得完整的语言校验结果。
+          这份报告没有保存句式层面的语言检查数据（欧化句式、口语痕迹、句式多样性）。重新审校一次即可补全；不会恢复旧词性占比、旧分类复用与角色场景倾向。
         </Notice>
       )}
 
@@ -3681,11 +3729,8 @@ function LanguageSection({ data }: { data: NormalizedReport }) {
       )}
 
       <div className="lang-blocks">
-        <SentimentCheckBlock check={sentimentCheck} legacy={languageLegacy} />
-        <RepetitionBlock repetition={repetition} legacy={languageLegacy} />
         <EuropeanizedBlock result={europeanized} paragraphs={data.paragraphs} legacy={languageLegacy} />
         <InformalBlock informal={informal} legacy={languageLegacy} />
-        <PolaritySummaryBlock check={polarityCheck} />
         <DiversitySummaryBlock diversity={sentenceDiversity} />
       </div>
     </section>
@@ -5358,16 +5403,43 @@ function ToneSection({ data }: { data: NormalizedReport }) {
 /* 06 · Annotated text                                                 */
 /* ------------------------------------------------------------------ */
 
+function describeTaxonomyMark(word: string, facets: FacetReport | null): string {
+  const facet = (facets?.words?.[word] as any)?.facets;
+  if (!facet) return `${word}：未匹配 v1.6 七维词条（不代表无标记）`;
+  const dims: [string, string, string][] = [
+    ['pos', '词性', 'pos'], ['descriptionObjects', '描写对象', 'descriptionObjects'],
+    ['domains', '客观领域', 'domains'], ['domainSubdomains', '领域细分', 'domainSubdomains'],
+    ['imageryFunctions', '意象功能', 'imageryFunctions'], ['aestheticTones', '美学基调', 'aestheticTones'],
+  ];
+  const label = (key: string, code: string) => {
+    const value = facets?.dimensions?.find((dim) => dim.key === key)?.values?.find((item) => item.code === code);
+    return (value as any)?.label ?? code;
+  };
+  const parts = dims.map(([key, name, dataKey]) => {
+    const codes = Array.isArray(facet[key]) ? (facet[key] as string[]) : [];
+    return `${name}：${codes.length ? codes.map((code) => label(dataKey, code)).join('、') : '不适用'}`;
+  });
+  const value = facet.polarityValue;
+  parts.push(`数值极性：${typeof value === 'number' ? `${value > 0 ? '+' : ''}${value}` : '未标注（不按 0 计）'}`);
+  const tags = Array.isArray(facet.polarityTags) ? (facet.polarityTags as string[]) : [];
+  if (tags.length) parts.push(`极性特征：${tags.map((tag) => label('polarityValue', tag)).join('、')}`);
+  const statusLabels: Record<string, string> = {
+    reviewed: '已逐词复核', provisional: '初标待审', context_dependent: '语境依赖', not_applicable: '不适用', unrated: '未标注',
+  };
+  parts.push(`复核状态：${statusLabels[facet.annotationStatus] ?? facet.annotationStatus ?? '未知'}`);
+  return `${word}｜${parts.join('；')}`;
+}
+
 function AnnotatedParagraphBlock({
   paragraph,
   position,
   highlighted,
-  dialogues,
+  facets,
 }: {
   paragraph: AnnotatedParagraph;
   position: number;
   highlighted: boolean;
-  dialogues: NormalizedDialogueLine[];
+  facets: FacetReport | null;
 }) {
   const view = useMemo(() => buildParagraphView(paragraph), [paragraph]);
   return (
@@ -5397,86 +5469,49 @@ function AnnotatedParagraphBlock({
       ) : (
         <p className="report-para__text">
           {view.parts.map((part) => {
-            const meta = part.kind ? ELEMENT_MAP[part.kind] : null;
             const content = part.segments.map((segment, segmentIndex) => {
               if (segment.marks.length === 0) {
                 return <span key={`t-${segmentIndex}`}>{segment.text}</span>;
               }
               const primary = segment.marks[0];
-              const title = segment.marks.map(describeMark).join('；');
-              const category = primary.category ? CATEGORY_MAP[primary.category] : null;
-              const tone = primary.polarity ? POLARITY_MAP[primary.polarity].bucket : 'none';
-              const polarityShort = primary.polarity ? POLARITY_MAP[primary.polarity].shortLabel : '';
+              const facet = (facets?.words?.[primary.word] as any)?.facets ?? null;
+              const title = describeTaxonomyMark(primary.word, facets);
+              const value = facet?.polarityValue;
+              const tone = typeof value === 'number' ? (value > 0 ? 'positive' : value < 0 ? 'negative' : 'neutral') : 'none';
+              const sensitive = Array.isArray(facet?.polarityTags)
+                && facet.polarityTags.some((tag: string) => tag === 'trait_context_reversal' || tag === 'trait_dependent');
               return (
                 <mark
                   key={`m-${segmentIndex}`}
                   className={cn(
                     'report-mark',
                     `report-mark--${tone}`,
-                    primary.contextSensitive && 'report-mark--sensitive',
+                    sensitive && 'report-mark--sensitive',
                   )}
                   style={
                     {
-                      '--mark-cat': category?.color ?? 'var(--gold)',
-                      '--mark-cat-soft': category?.soft ?? 'var(--gold-soft)',
+                      '--mark-cat': 'var(--gold)',
+                      '--mark-cat-soft': 'var(--gold-soft)',
                     } as CSSProperties
                   }
                   title={title}
                   aria-label={title}
-                  data-polarity={primary.polarity ?? 'none'}
-                  data-polarity-label={primary.polarityLabel}
-                  data-pol-short={polarityShort}
-                  data-category={primary.category ?? 'none'}
-                  data-speech-act={primary.speechAct || undefined}
-                  data-context-sensitive={primary.contextSensitive ? 'true' : undefined}
+                  data-taxonomy="v16"
+                  data-polarity-value={typeof value === 'number' ? value : 'unrated'}
+                  data-annotation-status={facet?.annotationStatus ?? 'unmatched'}
+                  data-context-sensitive={sensitive ? 'true' : undefined}
                 >
                   {segment.text}
                 </mark>
               );
             });
-            if (!meta) {
-              return (
-                <span key={part.key} className="report-span report-span--plain">
-                  {content}
-                </span>
-              );
-            }
             return (
-              <span
-                key={part.key}
-                className={cn('report-span', `report-span--${meta.key}`)}
-                data-element={meta.key}
-                style={{ '--span-color': meta.color, '--span-soft': meta.soft } as CSSProperties}
-              >
+              <span key={part.key} className="report-span report-span--plain">
                 {content}
               </span>
             );
           })}
         </p>
-      )}
-      {dialogues.length > 0 && (
-        <div className="report-para__speech" role="group" aria-label={`第 ${position + 1} 段对话语气`}>
-          <span className="report-para__speech-label">对话语气</span>
-          <ul className="report-para__speech-list">
-            {dialogues.map((line, lineIndex) => (
-              <li key={`${line.index}-${lineIndex}`} className="speech-chip">
-                <span className="speech-chip__text">
-                  “{line.text.length > 20 ? `${line.text.slice(0, 20)}…` : line.text}”
-                </span>
-                {line.speechAct ? (
-                  <span
-                    className={cn('speech-act', `speech-act--${SPEECH_ACT_CLASS[line.speechAct]}`)}
-                    title={`语气：${line.speechAct}${line.speechActSource ? `（${SPEECH_ACT_SOURCE_LABEL[line.speechActSource] ?? line.speechActSource}）` : ''}`}
-                  >
-                    {line.speechAct}
-                  </span>
-                ) : (
-                  <span className="speech-act speech-act--unknown">语气未标注</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
       )}
       </div>
     </div>
@@ -5987,23 +6022,6 @@ function FacetsSection({
 function TextSection({ data, located }: { data: NormalizedReport; located: number | null }) {
   const hasParagraphs = data.paragraphs.length > 0;
   const hasSnapshot = data.articleSnapshot.trim().length > 0;
-  const dialogueByParagraph = useMemo(() => {
-    const map = new Map<number, NormalizedDialogueLine[]>();
-    for (const line of data.dialogueLines) {
-      const list = map.get(line.paragraphIndex);
-      if (list) list.push(line);
-      else map.set(line.paragraphIndex, [line]);
-    }
-    return map;
-  }, [data.dialogueLines]);
-  const speechActCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const line of data.dialogueLines) {
-      if (!line.speechAct) continue;
-      counts[line.speechAct] = (counts[line.speechAct] ?? 0) + 1;
-    }
-    return counts;
-  }, [data.dialogueLines]);
 
   return (
     <section id="report-annotations" className="report-section" aria-labelledby="report-annotations-title">
@@ -6013,7 +6031,7 @@ function TextSection({ data, located }: { data: NormalizedReport; located: numbe
         kicker="ANNOTATED TEXT · 标注正文"
         icon={<BookOpenText size={20} />}
         title="把批注，写回原文里"
-        description="五色对应五类要素，下划线与极性徽章对应 5 级极性；悬停任一词，可看它的来路、标签与语气。"
+        description="词下划线对应 v1.6 的数值极性 −3～+3；悬停任一词，可看七维标签、极性特征与复核状态。"
         aside={
           hasParagraphs ? (
             <span className="report-sec-count">
@@ -6027,52 +6045,24 @@ function TextSection({ data, located }: { data: NormalizedReport; located: numbe
         <>
           <div className="report-legend" role="group" aria-label="标注图例">
             <div className="report-legend__row">
-              <span className="report-legend__label">要素染色</span>
-              <ul className="report-legend__elements">
-                {ELEMENTS.map((element) => (
-                  <li key={element.key}>
-                    <span
-                      className="report-legend__swatch"
-                      style={{ background: element.soft, color: element.color, borderColor: element.color }}
-                    >
-                      {element.shortLabel}
-                    </span>
-                    <span className="report-legend__name">{element.label}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className="report-legend__row">
-              <span className="report-legend__label">标签七类</span>
+              <span className="report-legend__label">七维标签</span>
               <ul className="report-legend__marks report-legend__cats">
-                {CATEGORIES.map((category) => (
-                  <li key={category.key}>
-                    <span
-                      className="report-legend__dot"
-                      style={{ background: category.color, boxShadow: `0 0 0 3px ${category.soft}` }}
-                      aria-hidden="true"
-                    />
-                    {category.label.replace('词库', '')}
-                  </li>
+                {['词性', '描写对象', '客观领域', '领域细分', '意象功能', '美学基调', '数值极性'].map((label) => (
+                  <li key={label}>{label}</li>
                 ))}
               </ul>
               <span className="report-legend__hint">
                 <Highlighter size={12} aria-hidden="true" />
-                词下划线与右上角小字 = 极性
+                同词可同时命中多维；悬停查看各维标签
               </span>
             </div>
             <div className="report-legend__row">
-              <span className="report-legend__label">五级极性</span>
+              <span className="report-legend__label">数值极性</span>
               <ul className="report-legend__marks">
-                {POLARITIES.map((polarity) => (
-                  <li key={polarity.key}>
-                    <span className={`pol-badge pol-badge--${polarity.key}`}>{polarity.label}</span>
-                  </li>
-                ))}
-                <li>
-                  <span className="pol-badge pol-badge--none">不标极性</span>
-                  类目定性
-                </li>
+                <li><span className="report-legend__sample report-mark report-mark--negative">−3～−1</span> 偏负</li>
+                <li><span className="report-legend__sample report-mark report-mark--neutral">0</span> 中性</li>
+                <li><span className="report-legend__sample report-mark report-mark--positive">+1～+3</span> 偏正</li>
+                <li><span className="report-legend__sample report-mark report-mark--none">未标注</span> 不计入均值，不等于 0</li>
               </ul>
             </div>
             <div className="report-legend__row">
@@ -6080,48 +6070,27 @@ function TextSection({ data, located }: { data: NormalizedReport; located: numbe
               <ul className="report-legend__marks">
                 <li>
                   <span className="report-legend__sample report-mark report-mark--positive">词</span>
-                  偏正 · 实线
+                  正数值 · 实线
                 </li>
                 <li>
                   <span className="report-legend__sample report-mark report-mark--neutral">词</span>
-                  中性 · 点线
+                  零值 · 点线
                 </li>
                 <li>
                   <span className="report-legend__sample report-mark report-mark--negative">词</span>
-                  偏负 · 波浪线
+                  负数值 · 波浪线
                 </li>
                 <li>
                   <span className="report-legend__sample report-mark report-mark--none">词</span>
-                  不标极性 · 细灰线
+                  未标注 · 细灰线
                 </li>
                 <li>
                   <span className="report-legend__sample report-mark report-mark--sensitive">词</span>
-                  虚线框 · 语境敏感（需人工复核）
+                  虚线框 · 语境依赖／混合极性标签
                 </li>
               </ul>
             </div>
-            <div className="report-legend__row">
-              <span className="report-legend__label">对话语气</span>
-              <ul className="report-legend__marks">
-                {SPEECH_ACTS.map((act) => (
-                  <li key={act}>
-                    <span className={`speech-act speech-act--${SPEECH_ACT_CLASS[act]}`}>{act}</span>
-                    {speechActCounts[act] ? <span className="report-legend__count">{speechActCounts[act]} 句</span> : null}
-                  </li>
-                ))}
-              </ul>
-              <span className="report-legend__hint">
-                <Highlighter size={12} aria-hidden="true" />
-                对话句末列出语气；悬停可看极性、词性、标签与语气
-              </span>
-            </div>
           </div>
-
-          {!data.isV3 && (
-            <Notice tone="info">
-              旧版报告未包含「对话语气」数据（旧版报告未包含此项）：对话句末暂以「语气未标注」占位，图例中的语气计数也不可用。重新审校一次即可生成。
-            </Notice>
-          )}
 
           <div className="report-reading">
             <div className="report-reading__top">
@@ -6140,11 +6109,7 @@ function TextSection({ data, located }: { data: NormalizedReport; located: numbe
                   paragraph={paragraph}
                   position={position}
                   highlighted={located === position}
-                  dialogues={
-                    dialogueByParagraph.get(position) ??
-                    (typeof paragraph.index === 'number' ? dialogueByParagraph.get(paragraph.index) : undefined) ??
-                    []
-                  }
+                  facets={data.facets}
                 />
               ))}
             </div>
@@ -6719,11 +6684,7 @@ function ReportDocument({
         />
       )}
       <ReportHero data={data} />
-      <SharesSection data={data} />
       <LanguageSection data={data} />
-      <PolaritySection data={data} onLocate={handleLocate} />
-      <CastSection data={data} />
-      <ToneSection data={data} />
       <TaxonomyReportSection data={data} onLocate={handleLocate} />
       <TextSection data={data} located={located} />
       <IssuesSection data={data} onLocate={handleLocate} />

@@ -235,14 +235,27 @@ class TaxonomyReportTests(unittest.TestCase):
     def test_markdown_and_prompt_speak_the_new_taxonomy(self):
         md = engine.build_markdown(self.report)
         prompt = engine.build_ai_prompt(self.report)
-        self.assertIn("七维词库标签与创作约束（Taxonomy 2.0）", md)
+        self.assertIn("# 《雾港来信》七维词库审校报告", md)
+        self.assertIn("## 三、词库画像与创作线索", md)
         self.assertIn("领域细分", md)
         self.assertIn("七维词库标签与创作约束（Taxonomy 2.0）", prompt)
         self.assertIn("美学基调", prompt)
         self.assertIn("−3", prompt)
         self.assertIn("空集", prompt)
-        self.assertNotIn("意象功能是语境功能，静态词库不预设", prompt)
-        self.assertNotIn("意象功能是语境功能，静态词库不预设", md)
+        # v1.6 的报告、导出与 AI 提示词不再携带旧七库/五级极性体系。
+        for legacy in ("五级", "旧七库", "七库", "三桶", "神态表情", "词性占比", "旧版", "中性词", "正面词"):
+            self.assertNotIn(legacy, md)
+            self.assertNotIn(legacy, prompt)
+        self.assertNotIn("综合得分", md)
+        self.assertNotIn("## 一、总评", md)
+        self.assertNotIn("## 五、词性占比", md)
+        self.assertNotIn("## 十二、词库标签与极性", md)
+        self.assertNotIn("## 十一、待改进问题", prompt)
+        # 新报告只保留与七维体系相容的独立问题。
+        self.assertIn("## 四、待核对问题", prompt)
+        self.assertIn("## 四、待核对问题", md)
+        self.assertNotIn("词性占比偏离", prompt)
+        self.assertNotIn("词性占比偏离", md)
 
 
 if __name__ == "__main__":

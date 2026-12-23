@@ -24,9 +24,18 @@ function valueLabel(dim: Dim | undefined, code: string) {
 }
 
 function fmtValue(v: number | null | undefined) {
-  if (v === null || v === undefined) return '未标注（不按 0 计）';
+  if (v === null || v === undefined) return '未标注';
   if (v > 0) return `+${v}`;
   return String(v);
+}
+
+function optionHit(e: AnyObj, dimKey: string, code: string) {
+  if (dimKey === 'polarityValue') {
+    if (code === 'v:null') return e.polarityValue === null || e.polarityValue === undefined;
+    if (code.startsWith('v:')) return e.polarityValue === Number(code.slice(2));
+    return (e.polarityTags ?? []).includes(code);
+  }
+  return (e[dimKey] ?? []).includes(code);
 }
 
 function axisOf(dim: Dim | undefined, code: string) {
@@ -41,6 +50,7 @@ export default function LexiconV16() {
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [activeId, setActiveId] = useState<string | null>(null);
   const [limit, setLimit] = useState(48);
+  const [openDims, setOpenDims] = useState<Record<string, boolean>>({ pos: true });
 
   const dimensions = useMemo<Dim[]>(() => {
     const raw = (catalog?.dimensions ?? []) as Dim[];
@@ -53,30 +63,56 @@ export default function LexiconV16() {
   }, [catalog]);
 
   const activeFilterCount = Object.values(selected).reduce((n, v) => n + v.length, 0);
-  const filtered = useMemo(() => {
+  const queryMatched = useMemo(() => {
     const q = query.trim().toLowerCase();
+    if (!q) return entries;
     return entries.filter((e) => {
-      if (q) {
-        const hay = [e.word, e.gloss, e.reviewNote, e.category, ...(e.pos ?? [])]
-          .filter(Boolean).join(' ').toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      for (const dim of dimensions) {
-        const picks = selected[dim.key];
-        if (!picks || !picks.length) continue;
-        const hit = picks.some((p) => {
-          if (isPolar(dim.key)) {
-            if (p === 'v:null') return e.polarityValue === null || e.polarityValue === undefined;
-            if (p.startsWith('v:')) return e.polarityValue === Number(p.slice(2));
-            return (e.polarityTags ?? []).includes(p);
-          }
-          return (e[dim.key] ?? []).includes(p);
-        });
-        if (!hit) return false;
-      }
-      return true;
+      const tags = dimensions.flatMap((dim) => {
+        if (isPolar(dim.key)) {
+          return [
+            ...(e.polarityTags ?? []).map((code: string) => valueLabel(dim, code)),
+            fmtValue(e.polarityValue),
+          ];
+        }
+        return (e[dim.key] ?? []).map((code: string) => valueLabel(dim, code));
+      });
+      return [e.word, e.gloss, e.reviewNote, e.category, ...(e.pos ?? []), ...tags]
+        .filter(Boolean).join(' ').toLowerCase().includes(q);
     });
-  }, [entries, query, selected, dimensions]);
+  }, [entries, query, dimensions]);
+  const filtered = useMemo(() => queryMatched.filter((e) => dimensions.every((dim) => {
+    const picks = selected[dim.key] ?? [];
+    return !picks.length || picks.some((code) => optionHit(e, dim.key, code));
+  })), [queryMatched, selected, dimensions]);
+  // 每个维度只按“其他维度 + 搜索”的当前条件计数；同维多选仍是 OR。
+  // 计数为 0 的未选项隐藏；已选项即使被其他条件收窄到 0 也保留，方便撤销。
+  const dynamicCounts = useMemo(() => {
+    const out: Record<string, Record<string, number>> = {};
+    for (const dim of dimensions) {
+      const pool = queryMatched.filter((e) => dimensions.every((other) => {
+        if (other.key === dim.key) return true;
+        const picks = selected[other.key] ?? [];
+        return !picks.length || picks.some((code) => optionHit(e, other.key, code));
+      }));
+      const counts: Record<string, number> = {};
+      if (dim.key === 'polarityValue') {
+        counts['v:null'] = pool.filter((e) => optionHit(e, dim.key, 'v:null')).length;
+      }
+      const seen = new Set<string>();
+      for (const e of pool) {
+        for (const dimValue of dim.values) {
+          const code = dim.key === 'polarityValue' && dimValue.axis === 'value'
+            ? `v:${POLAR_VALUES[dimValue.code] ?? dimValue.value}` : dimValue.code;
+          if (!seen.has(code) && optionHit(e, dim.key, code)) {
+            counts[code] = pool.filter((item) => optionHit(item, dim.key, code)).length;
+            seen.add(code);
+          }
+        }
+      }
+      out[dim.key] = counts;
+    }
+    return out;
+  }, [queryMatched, selected, dimensions]);
 
   const activeEntry = useMemo(
     () => entries.find((e) => e.id === activeId) ?? null,
@@ -87,7 +123,7 @@ export default function LexiconV16() {
 
   function toggle(dim: string, code: string) {
     setLimit(48);
-    setSelected((prev) => {
+      setSelected((prev) => {
       const now = prev[dim] ?? [];
       return { ...prev, [dim]: now.includes(code) ? now.filter((x) => x !== code) : [...now, code] };
     });
@@ -100,6 +136,9 @@ export default function LexiconV16() {
     setSelected({});
     setQuery('');
     setLimit(48);
+  }
+  function toggleDim(key: string) {
+    setOpenDims((previous) => ({ ...previous, [key]: !previous[key] }));
   }
 
   if (!catalog) {
@@ -150,7 +189,7 @@ export default function LexiconV16() {
         <div className="t16-dims">
           {dimensions.map((dim, idx) => {
             const picks = selected[dim.key] ?? [];
-            const counts = stats.valueCounts?.[dim.key] ?? {};
+            const counts = dynamicCounts[dim.key] ?? {};
             const top = dim.values.filter((v) => v.active !== false);
             const values: AnyObj[] = (dim.key === 'polarityValue'
               ? [
@@ -164,36 +203,55 @@ export default function LexiconV16() {
                 <div className="t16-dim-head">
                   <b><span className="t16-num">{String(idx + 1).padStart(2, '0')}</span>{dim.label}</b>
                   {dim.description && <small>{dim.description}</small>}
-                  {picks.length > 0 && <button onClick={() => clearDim(dim.key)}>清除本维</button>}
-                </div>
-                <div className="t16-values">
-                  {dim.key === 'polarityValue' && (
-                    <button className={picks.includes('v:null') ? 'on' : ''} onClick={() => toggle(dim.key, 'v:null')}>
-                      未标注 <i>{stats.polarityValue?.unrated ?? 0}</i>
-                    </button>
+                  <button type="button" className="t16-toggle" onClick={() => toggleDim(dim.key)} aria-expanded={!!openDims[dim.key]}>
+                    {openDims[dim.key] ? '收起' : '展开'}筛选{picks.length ? ` · 已选 ${picks.length}` : ''}
+                  </button>
+                  {picks.length > 0 && (
+                    <button type="button" className="t16-clear" onClick={() => clearDim(dim.key)}>清除本维</button>
                   )}
-                  {values.map((v: AnyObj) => {
-                    const code = dim.key === 'polarityValue' && v.axis === 'value' ? `v:${POLAR_VALUES[v.code] ?? v.value}` : v.code;
-                    const n = dim.key === 'polarityValue'
-                      ? (v.axis === 'value'
-                          ? (stats.polarityValue?.counts?.[v.code] ?? 0)
-                          : (stats.valueTagCounts?.[v.code] ?? 0))
-                      : (counts[v.code] ?? 0);
-                    const showLabel = dim.key === 'polarityValue' && v.axis === 'value'
-                      ? `${v.code === 'p0' ? '0' : (v.code[0] === 'p' ? '+' : '−') + v.code[1]} ${v.label}`
-                      : v.label;
-                    return (
-                      <button
-                        key={v.code}
-                        className={`${picks.includes(code) ? 'on' : ''} ${v.axis && v.axis !== 'base' && v.axis !== 'top' ? 'axis-tag' : ''}`}
-                        title={v.definition ?? ''}
-                        onClick={() => toggle(dim.key, code)}
-                      >
-                        {showLabel} <i>{n}</i>
-                      </button>
-                    );
-                  })}
                 </div>
+                {openDims[dim.key] && (() => {
+                  const options = values
+                    .map((v: AnyObj) => ({
+                      v,
+                      code: dim.key === 'polarityValue' && v.axis === 'value'
+                        ? `v:${POLAR_VALUES[v.code] ?? v.value}` : v.code,
+                      n: counts[dim.key === 'polarityValue' && v.axis === 'value'
+                        ? `v:${POLAR_VALUES[v.code] ?? v.value}` : v.code] ?? 0,
+                    }))
+                    .filter(({ code, n }) => n > 0 || picks.includes(code));
+                  const showNull = dim.key === 'polarityValue'
+                    && ((counts['v:null'] ?? 0) > 0 || picks.includes('v:null'));
+                  return (
+                    <div className="t16-values">
+                      {dim.key === 'polarityValue' && showNull && (
+                        <button
+                          className={picks.includes('v:null') ? 'on' : ''}
+                          title="未标注不等于 0，不进入极性均值。"
+                          onClick={() => toggle(dim.key, 'v:null')}
+                        >
+                          未标注 <i>{counts['v:null'] ?? 0}</i>
+                        </button>
+                      )}
+                      {options.map(({ v, code, n }) => {
+                        const showLabel = dim.key === 'polarityValue' && v.axis === 'value'
+                          ? `${v.code === 'p0' ? '0' : (v.code[0] === 'p' ? '+' : '−') + v.code[1]} ${v.label}`
+                          : v.label;
+                        return (
+                          <button
+                            key={v.code}
+                            className={`${picks.includes(code) ? 'on' : ''} ${v.axis && v.axis !== 'base' && v.axis !== 'top' ? 'axis-tag' : ''}`}
+                            title={v.definition ?? ''}
+                            onClick={() => toggle(dim.key, code)}
+                          >
+                            {showLabel} <i>{n}</i>
+                          </button>
+                        );
+                      })}
+                      {!showNull && !options.length && <span className="t16-no-value">当前条件下无可用标签</span>}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
@@ -221,7 +279,9 @@ export default function LexiconV16() {
                 <b>{e.word}</b>
                 <span>{e.origin === 'project-v16-editorial' ? '独立新词' : (STATUS_LABEL[e.annotationStatus] ?? '未标注')}</span>
                 <i className={`tone-${(e.polarityValue ?? 'n') > 0 ? 'p' : (e.polarityValue ?? 0) < 0 ? 'n' : e.polarityValue === 0 ? 'z' : 'u'}`}>
-                  {fmtValue(e.polarityValue)}
+                  <span title={e.polarityValue === null ? '未标注不等于 0，不计入极性均值' : '数值极性'}>
+                    {fmtValue(e.polarityValue)}
+                  </span>
                 </i>
               </button>
             ))}
