@@ -261,8 +261,9 @@ function Invoke-OneFileBuild {
     Write-Step '打包 PyInstaller onefile 原件（release\章法-pyinstaller.exe）'
     # --add-data 的源路径用绝对路径，避免受 --specpath 影响；目标位置为 _MEIPASS/web/dist。
     $dataArg = "$DistDir;web/dist"
-    # 七维标注是本版新增的运行时数据；漏掉它会让 --no-window 的 /api/bootstrap 直接 500。
+    # 七维标注与受控词表都是运行时数据；漏掉会让 --no-window 的 /api/bootstrap 直接 500。
     $annotationsArg = "$Root\backend\taxonomy_annotations.json;backend"
+    $registryArg = "$Root\backend\taxonomy_registry.json;backend"
     $pyiArgs = @(
         '-m', 'PyInstaller',
         '--noconfirm', '--clean', '--onefile', '--noconsole',
@@ -273,6 +274,7 @@ function Invoke-OneFileBuild {
         '--paths', $Root,
         '--add-data', $dataArg,
         '--add-data', $annotationsArg,
+        '--add-data', $registryArg,
         '--hidden-import', 'backend.engine',
         '--hidden-import', 'backend.samples',
         '--hidden-import', 'backend.lexicon_seed',
@@ -294,6 +296,7 @@ function Invoke-CoreDirBuild {
     Write-Step '打包 PyInstaller onedir 负载（供 SFX 启动器内嵌）'
     $dataArg = "$DistDir;web/dist"
     $annotationsArg = "$Root\backend\taxonomy_annotations.json;backend"
+    $registryArg = "$Root\backend\taxonomy_registry.json;backend"
     $pyiArgs = @(
         '-m', 'PyInstaller',
         '--noconfirm', '--clean', '--onedir', '--noconsole',
@@ -304,6 +307,7 @@ function Invoke-CoreDirBuild {
         '--paths', $Root,
         '--add-data', $dataArg,
         '--add-data', $annotationsArg,
+        '--add-data', $registryArg,
         '--hidden-import', 'backend.engine',
         '--hidden-import', 'backend.samples',
         '--hidden-import', 'backend.lexicon_seed',
