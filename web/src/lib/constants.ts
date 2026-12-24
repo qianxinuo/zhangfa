@@ -447,7 +447,7 @@ export const VIEW_META: Record<'workbench' | 'report' | 'lexicon' | 'history', {
   workbench: {
     label: '审校工作台',
     eyebrow: 'WORKBENCH · 起笔',
-    subtitle: '把这一章的规矩写清楚，再交给文章去检验。',
+    subtitle: '把这一章交给七维词库，看它实际用了哪些词、写了什么、落在哪一重基调里。只读文章，不先规定文章该怎么写。',
   },
   report: {
     label: '审校报告',

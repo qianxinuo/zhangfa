@@ -1,0 +1,203 @@
+/* ==========================================================================
+   章法 v1.6 · Workbench — the seven-dimension reading brief
+   Reuses the warm-paper Workbench skin; only the right-hand brief is new.
+   ========================================================================== */
+
+.wb16-page .wb-hero__sub {
+  max-width: 700px;
+}
+
+.wb16-page .wb-rules__kicker {
+  letter-spacing: 0.18em;
+}
+
+.wb16-panel__body {
+  padding: 17px 21px 12px;
+}
+
+.wb16-lead {
+  margin: 0 0 12px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.8;
+  letter-spacing: 0.015em;
+}
+
+.wb16-dims {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb16-dim {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0 9px;
+  border-bottom: 1px dashed rgba(199, 184, 160, 0.6);
+}
+
+.wb16-dim:last-child {
+  border-bottom: 0;
+  padding-bottom: 6px;
+}
+
+.wb16-dim__no {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding-top: 2px;
+  color: var(--cinnabar);
+  font-family: var(--font-num);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.wb16-dim__text {
+  min-width: 0;
+  flex: 1;
+}
+
+.wb16-dim__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb16-dim__title h3 {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+}
+
+.wb16-dim__title > span {
+  flex: 0 0 auto;
+  color: var(--gold-dark);
+  font-size: 9.5px;
+  line-height: 1.5;
+  letter-spacing: 0.03em;
+}
+
+.wb16-dim p {
+  margin: 1px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  letter-spacing: 0.015em;
+}
+
+.wb16-rule-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+  padding: 8px 10px;
+  border: 1px solid rgba(211, 193, 164, 0.72);
+  border-radius: 8px;
+  background: rgba(244, 236, 222, 0.52);
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  line-height: 1.5;
+  letter-spacing: 0.03em;
+}
+
+.wb16-rule-strip i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--gold-dark);
+  opacity: 0.6;
+}
+
+.wb16-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin: 2px 0 0;
+  padding: 11px 2px 3px;
+  border: 0;
+  color: var(--cinnabar-dark);
+  font: inherit;
+  font-size: 11.5px;
+  letter-spacing: 0.025em;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.wb16-link:hover {
+  color: var(--cinnabar);
+}
+
+.wb16-link:focus-visible {
+  outline: 2px solid var(--cinnabar);
+  outline-offset: 4px;
+  border-radius: 3px;
+}
+
+.wb16-link > span {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+}
+
+.wb16-link small {
+  color: var(--faint);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+
+.wb16-link svg {
+  flex: 0 0 auto;
+  transition: transform 0.16s ease;
+}
+
+.wb16-link:hover svg {
+  transform: translateX(3px);
+}
+
+.wb16-panel__foot {
+  margin: 0 21px 15px;
+  padding-top: 10px;
+}
+
+.wb16-panel__foot svg {
+  color: var(--sage);
+  opacity: 0.8;
+}
+
+@media (max-width: 760px) {
+  .wb16-panel__body {
+    padding: 15px 18px 10px;
+  }
+
+  .wb16-panel__foot {
+    margin: 0 18px 13px;
+  }
+}
+
+@media (max-width: 420px) {
+  .wb16-dim {
+    gap: 8px;
+  }
+
+  .wb16-dim__title {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0;
+  }
+}

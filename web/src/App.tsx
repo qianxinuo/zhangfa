@@ -16,7 +16,7 @@ import { ToastViewport, useApp, type AppView } from './lib/app-context';
 import { VIEW_META } from './lib/constants';
 import { api } from './lib/api';
 import { todayLabel } from './lib/utils';
-import Workbench from './pages/Workbench';
+import Workbench from './pages/WorkbenchV16';
 import Report from './pages/Report';
 import Lexicon from './pages/LexiconV16';
 import History from './pages/History';
@@ -31,7 +31,7 @@ interface NavEntry {
 }
 
 const NAV_ENTRIES: NavEntry[] = [
-  { view: 'workbench', label: '审校工作台', hint: '起笔 · 定规矩', icon: PenLine, group: '创作' },
+  { view: 'workbench', label: '审校工作台', hint: '起笔 · 照七维', icon: PenLine, group: '创作' },
   { view: 'report', label: '审校报告', hint: '校阅 · 看结果', icon: ScrollText, group: '创作' },
   { view: 'lexicon', label: '词库与标签', hint: '藏书 · 养词库', icon: LibraryBig, group: '资料' },
   { view: 'history', label: '历史记录', hint: '存档 · 可回看', icon: HistoryIcon, group: '资料' },
@@ -115,7 +115,7 @@ export default function App() {
           <div className="brand-seal" aria-hidden="true">
             <span>章</span>
           </div>
-          <div className="boot-card__eyebrow eyebrow">ZHANGFA · 叙事要素审校台</div>
+          <div className="boot-card__eyebrow eyebrow">ZHANGFA · 七维词库审校台</div>
           <h1 className="boot-card__title">正在铺开稿纸</h1>
           <p className="boot-card__text">正在唤醒本地词库与你的上一份草稿，请稍候片刻。</p>
           <div className="boot-card__bar" aria-hidden="true" />
@@ -191,7 +191,7 @@ export default function App() {
           </div>
           <div className="brand-words">
             <div className="brand-name">章法</div>
-            <div className="brand-sub">叙事要素审校台</div>
+            <div className="brand-sub">七维词库审校台</div>
           </div>
         </div>
 
