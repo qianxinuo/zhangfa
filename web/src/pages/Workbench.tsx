@@ -1461,7 +1461,7 @@ export default function Workbench() {
     }));
     toast(
       enabled
-        ? '已开启「AI 语境分析」：审校时会给出本地规则候选，不改旧评分与五级极性。'
+        ? '已开启「AI 语境分析」：审校时会给出本地规则候选，只作提示，不改工作台的基础数值极性。'
         : '已关闭「AI 语境分析」：审校只使用词库的基础极性。',
     );
   };
@@ -1999,7 +1999,7 @@ export default function Workbench() {
                     <h3 id="wb-block-elements" className="wb-block__title">
                       叙事要素配比
                     </h3>
-                    <p className="wb-block__hint">五类笔墨，合起来是一百份。拖动滑杆，定下各自的轻重。</p>
+                    <p className="wb-block__hint">从七维标签重新投影的五类笔墨，合起来是一百份。拖动滑杆，定下各自的轻重。</p>
                   </div>
                 </div>
                 <div className="wb-total" role="group" aria-label="配比合计">
@@ -2129,7 +2129,7 @@ export default function Workbench() {
                       角色与场景倾向
                     </h3>
                     <p className="wb-block__hint">
-                      给每个角色与场景各定一个正、中、负的落点。报告会按角色/场景自动汇总正/中/负占比并判定偏正/偏负/中性；也可在 01 右键人物切换某个角色的倾向判定。
+                      给每个角色与场景各定一个正、中、负的落点。报告只用新数值极性（−3…+3）统计：正值为正面、零为中性、负值为负面；未标注不计入、也不按 0 计。也可在 01 右键人物切换某个角色的倾向判定。
                     </p>
                   </div>
                 </div>
@@ -2456,7 +2456,7 @@ export default function Workbench() {
               </div>
             </section>
 
-            {/* 04 词性占比要求 */}
+            {/* 04 全篇极性目标 */}
             <section className="wb-block wb-block--sentiment" aria-labelledby="wb-block-sentiment">
               <header className="wb-block__head">
                 <div className="wb-block__title-wrap">
@@ -2465,14 +2465,14 @@ export default function Workbench() {
                   </span>
                   <div>
                     <h3 id="wb-block-sentiment" className="wb-block__title">
-                      词性占比要求
+                      全篇极性目标
                     </h3>
                     <p className="wb-block__hint">
-                      按褒贬把用词分成三份，合计一百份。中性始终计入；正面、负面可按需关闭。
+                      按新数值极性把已标定的命中词次归入正、中、负三桶，合计一百份；未标注不进入分母，中性始终计入，正面、负面可按需关闭。
                     </p>
                   </div>
                 </div>
-                <div className="wb-total" role="group" aria-label="词性占比合计">
+                <div className="wb-total" role="group" aria-label="全篇极性占比合计">
                   <span className="wb-total__label">合计</span>
                   <strong className="wb-total__num num">
                     {sentimentTotal}
@@ -2849,7 +2849,7 @@ export default function Workbench() {
                         <span className="wb-rep__badge">占比</span>
                       </div>
                       <p id="wb-rep-share-desc" className="wb-rep__desc">
-                        同一个两字及以上词，在所属词性类别命中中的占比上限；类别命中不足 4 次不触发。
+                        同一个两字及以上词，在全部七维命中词次中的占比上限；这是按新词库重算的占比，不再分旧词性类别。
                       </p>
                     </div>
                     <Switch
@@ -3152,7 +3152,7 @@ export default function Workbench() {
                       )}
                     </div>
                     <p className="wb-div__desc">
-                      开启后，审校会按分句观察转折、自嘲和正负线索，为情绪词给出“基础极性 → 语境建议极性”，并单独标为候选，供人工复核。它不调用外部大模型，也不会改写旧五级极性、下划线、命中数或 100 分制评分。
+                      开启后，审校会按分句观察转折、自嘲和正负线索，为情绪词给出“基础极性 → 语境建议极性”，并单独标为候选，供人工复核。它不调用外部大模型，也不会改写词库的基础数值极性或工作台的目标达成度。
                     </p>
                     <p className="wb-div__example">
                       例：「他绝望地笑了笑。」中，绝望基础为 −2，转折线索可能把它修正为 −1；报告会写明是候选，而非既定结论。
@@ -3168,7 +3168,7 @@ export default function Workbench() {
 
                 <p className="wb-div__summary" aria-live="polite">
                   {contextAiEnabled
-                    ? '已开启：仅影响多维标签报告的“语境候选”与数值极性参考；原七库标签、五级极性与评分逻辑保持不变。'
+                    ? '已开启：仅影响七维标签报告的“语境候选”与数值极性参考；词库基础极性、工作台目标和得分口径保持不变。'
                     : '未启用：只呈现词库基础极性。开启后需重新审校才会生成语境候选。'}
                 </p>
               </div>
@@ -3181,10 +3181,10 @@ export default function Workbench() {
                       <span className="wb-div__badge">面向展示</span>
                     </div>
                     <p className="wb-div__desc">
-                      每个词同时带有词性与结构、描写对象、可确认的客观领域、美学基调和已标定数值极性（−2…+2）；意象功能是语境维度，静态词库不预填，未标注的极性为 null、不按 0 计入。旧七库与“创作视角”保留不变，作为前端入口；多维标签在报告与词库中提供另一层看法。
+                      每个词同时带有词性与结构、描写对象、可确认的客观领域、领域细分、意象功能、美学基调和已标定数值极性（−3…+3）。这七个维度是工作台配比、倾向、重复和报告的共同尺子；未标注的极性为 null，不按 0 计入。
                     </p>
                     <p className="wb-div__example">
-                      例：「绝望」＝ 形容词 / 情感 / 心理状态 / 暗黑 / 强负 −2；「献祭」＝ 动词 / 动作 / 宗教与神学 / 意象 / 哥特 / 弱负 −1。
+                      例：「兴高采烈」＝ 形容词 / 喜悦 / 心理与情绪 / 情感逻辑 / 象征符号 / 热烈奔放 / 强正 +2；「古堡」＝ 名词 / 客观环境 / 建筑 / 哥特暗黑 / 弱负 −1。
                     </p>
                   </div>
                 </div>

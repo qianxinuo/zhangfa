@@ -59,7 +59,7 @@ from typing import Any, Iterable, Sequence
 # ---------------------------------------------------------------------------
 
 ENGINE_NAME = "zhangfa-engine"
-ENGINE_VERSION = "4.4.0"
+ENGINE_VERSION = "4.5.0"
 
 ELEMENT_KEYS: tuple[str, ...] = ("dialogue", "narration", "action", "modality", "scene")
 TOGGLE_KEYS: tuple[str, ...] = ("narration", "action", "modality", "scene")
@@ -4444,6 +4444,10 @@ def analyze(project: Any, lexicon: Any, *, report_id: str | None = None, created
         lexicon,
         context_enabled=bool(norm["analysisOptions"].get("contextAi")),
     )
+    # v1.7 作者工作台：在新七维词库 / 数值极性上重算自设目标达成度，
+    # 不沿用上面的旧七库 shares / 五级 polarityCheck / 开发者权重总分。
+    from backend.taxonomy_workbench import build_workbench  # noqa: PLC0415
+    report["workbench"] = build_workbench(report, norm)
     report["aiPrompt"] = build_ai_prompt(report, norm)
     report["markdown"] = build_markdown(report)
     return report
@@ -4804,6 +4808,8 @@ def _v16_prompt(report: dict, project: Any = None) -> str:
         out.append("本次没有独立写作检查项待核对。请围绕七维词库命中与词库缺口做复核，不要凭空制造问题。")
 
     out.extend(_prompt_facets_lines(r))
+    from backend.taxonomy_workbench import prompt_lines as _workbench_prompt_lines  # noqa: PLC0415
+    out.extend(_workbench_prompt_lines(r.get("workbench")))
     out.extend(["", "## 六、原文", article if article else "（空）", ""])
     out.extend(
         [
@@ -4814,7 +4820,7 @@ def _v16_prompt(report: dict, project: Any = None) -> str:
             "4. 列出可能仍影响理解或风格的未命中词，作为词库待补候选并说明建议标签及文本依据；不要为了覆盖率把词强塞进某类。",
             "5. 如需改写，给出「原文 → 改写」对照，只改必要字句，保留人物、情节、时间线与叙述人称。",
             "6. 用 Markdown 返回：① 问题复核表；② 有文本依据的七维观察；③ 可选的修改对照；④ 词库缺口候选（仅建议）；⑤ 仍需作者确认的事项。",
-            "7. 不要重写全文，不要用综合得分或数量配额给作品下结论。",
+            "7. 不要重写全文，不要另造文学质量分或用数量配额给作品下结论；作者工作台的达成度只表示与作者自设目标的距离，按它逐项分析即可。",
         ]
     )
     return "\n".join(out)
@@ -5582,7 +5588,7 @@ def _v16_markdown(report: dict) -> str:
         "## 一、阅读口径",
         "",
         "本报告以七维词库快照为主口径：词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性。",
-        "每个词可以同时命中多个标签；标签用于辅助阅读、改写和提出词库缺口，不是评分，也不设硬性配额。",
+        "每个词可以同时命中多个标签；标签用于辅助阅读、改写和提出词库缺口。词库里没有针对作品的硬性配额；工作台只按作者自己设定的目标衡量达成度，那不是文学质量评分。",
         "数值极性范围为 −3…+3；未标注是 null，不按 0 计、不参与均值；复合极性另见 polarityTags。",
         "语境修正与短语结构是本地启发式候选，必须结合原文人工复核。",
         "",
@@ -5620,6 +5626,8 @@ def _v16_markdown(report: dict) -> str:
     else:
         lines.extend(["本次没有独立写作检查项待核对。", ""])
 
+    from backend.taxonomy_workbench import markdown_lines as _workbench_markdown_lines  # noqa: PLC0415
+    lines.extend(_workbench_markdown_lines(r.get("workbench")))
     lines.extend(["## 五、原文照录", "", article if article else "（空）", ""])
     lines.extend(
         [

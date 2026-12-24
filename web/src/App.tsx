@@ -16,7 +16,7 @@ import { ToastViewport, useApp, type AppView } from './lib/app-context';
 import { VIEW_META } from './lib/constants';
 import { api } from './lib/api';
 import { todayLabel } from './lib/utils';
-import Workbench from './pages/WorkbenchV16';
+import Workbench from './pages/Workbench';
 import Report from './pages/Report';
 import Lexicon from './pages/LexiconV16';
 import History from './pages/History';
@@ -31,7 +31,7 @@ interface NavEntry {
 }
 
 const NAV_ENTRIES: NavEntry[] = [
-  { view: 'workbench', label: '审校工作台', hint: '起笔 · 照七维', icon: PenLine, group: '创作' },
+  { view: 'workbench', label: '审校工作台', hint: '起笔 · 定章法', icon: PenLine, group: '创作' },
   { view: 'report', label: '审校报告', hint: '校阅 · 看结果', icon: ScrollText, group: '创作' },
   { view: 'lexicon', label: '词库与标签', hint: '藏书 · 养词库', icon: LibraryBig, group: '资料' },
   { view: 'history', label: '历史记录', hint: '存档 · 可回看', icon: HistoryIcon, group: '资料' },

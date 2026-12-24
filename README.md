@@ -7,13 +7,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Local-first](https://img.shields.io/badge/local--first-offline-2F6B55)](#隐私与数据)
 
-章法（Zhangfa）是一个**本地优先的中文小说章节审校工作台**。它不替你写，也不调用云端大模型——你把一章草稿交给它，它按七维词库标签体系（Taxonomy 2.0）与可用的句面规则逐词、逐句、逐项核对，给出六区块的审校报告：词库映射覆盖率、语言校验、七维词库快照、逐词标注、待核对问题，以及一段可直接复制给外部 AI 的改写提示词。v1.6.0 的现行工作台不再预先规定人物、配比、倾向或极性目标，报告也不再计算旧七库／五级极性口径的综合得分。
+章法（Zhangfa）是一个**本地优先的中文小说章节审校工作台**。它不替你写，也不调用云端大模型——词库是作者手里的七维尺子，工作台让作者自己设定配比、角色与场景倾向、句式与重复限制、极性目标以及各项开关。你交来一章草稿，它按**你设定的目标**与七维词库（Taxonomy 2.0）逐词、逐句核对，给出七区块的审校报告：总览、工作台对照、语言校验、七维词库快照、逐词标注、待核对问题，以及一段可直接复制给外部 AI 的改写提示词。综合分是**稿件与作者预期的达成度**，不是文学质量裁判。
 
 > 文章千古事，得失寸心知。 —— 杜甫《偶题》
 
-**当前版本**：应用 `1.6.0` · 引擎 `4.4.0` · 分类学 `2.0.0` · facets schema `2.0.0` · 内置词库 `4.4.0`（3,105 条 + 32 条本项目编辑词）· 数据格式 `v1`。v1.6.0 按 [重建需求书](docs/LEXICON_TAXONOMY_REBUILD_REQUIREMENTS.md) 改为七维本体、多对多标注关系、七维词库页与报告；这是**本体迁移初标**的可运行基线，不宣称已满足需求书全部逐词语义验收，详见 [docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md)。历史：v1.5.0 的 102 条词库补位见 [docs/V1.5.0_LEXICON_REPORT.md](docs/V1.5.0_LEXICON_REPORT.md)，v1.4.0 的 450 条增补见 [docs/V1.4.0_LEXICON_REPORT.md](docs/V1.4.0_LEXICON_REPORT.md)；v1.3.0 的旧八维 Facets 口径已被 v1.6.0 取代，仅作历史资料；v1.2.0 见 [docs/V1.2.0_LEXICON_REPORT.md](docs/V1.2.0_LEXICON_REPORT.md)，v1.1.0 见 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md)，v1.0.1 见 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md)。
+**当前版本**：应用 `1.7.0` · 引擎 `4.5.0` · 分类学 `2.0.0` · facets schema `2.0.0` · 内置词库 `4.4.0`（3,105 条 + 32 条本项目编辑词，不改词库）· 数据格式 `v1`。v1.7.0 在 [Taxonomy 2.0 七维本体](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md)上**恢复作者工作台**：配比、角色与场景倾向、句式与重复约束、自由开关与百分比都回来了，但都改为从七维标签投影、由作者自己定目标；报告与 AI 提示词同步恢复对应约束。设计口径、数据与验证见 [docs/V1.7.0_WORKBENCH_REPORT.md](docs/V1.7.0_WORKBENCH_REPORT.md)。v1.6.0 的七维重建仍是**本体迁移初标**的可运行基线，不宣称已满足重建需求书全部逐词语义验收，详见 [docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md)；工作台入口不再采用 v1.6.0 的“只读稿纸”方向。历史：v1.5.0 的 102 条词库补位见 [docs/V1.5.0_LEXICON_REPORT.md](docs/V1.5.0_LEXICON_REPORT.md)，v1.4.0 的 450 条增补见 [docs/V1.4.0_LEXICON_REPORT.md](docs/V1.4.0_LEXICON_REPORT.md)，其余见 [文档与约定](#文档与约定)。
 
-![章法七维工作台](docs/screenshots/v1.6.0-workbench-1480.png)
+![章法七维作者工作台](docs/screenshots/v1.7.0-workbench-1480.png)
 
 ---
 
@@ -48,28 +48,27 @@
 
 中文小说写作里，很多「读起来不对」是很难直接说清的：对话太多、旁白太满、同一种句式连用五遍、某个词高频出现、角色一开口总是「名字 + 动作 + 形容词」。章法把这些直觉翻译成**可配置的规矩**与**可复核的条目**：
 
-- **七维工作台（v1.6.0 现行入口）**：打开即是一张稿纸和本版口径说明，只保留导入 `.txt`、载入示例、自动保存与开始审校。右栏不再设置主要对话人物、叙事要素配比、角色与场景倾向、词性占比或极性目标，而是导读七维词库的 175 个受控值及其与词库页一致的动态标签计数。旧七区配置与语境开关仅留在旧源码和历史数据中，不参与新报告。
-- **六区块的七维审校报告**：总览、语言校验、七维词库快照、标注正文、待核对问题、AI 提示词。总览的环形读数是「词库映射覆盖率」，不是质量评分；报告不再展示或导出旧七库、五级极性、三桶或综合得分，旧字段只保留作历史兼容。
-- **三项句面校验**：欧化句式、口语痕迹、句式多样性（含句首锚点）。旧词性占比、单类词频、单词重复次数、五级情绪占比与角色场景倾向不再进入 v1.6 报告的现行校验、展示或提示词。
+- **作者工作台（v1.7.0 恢复，改接七维）**：稿纸、导入、示例与自动保存仍在；右侧恢复主要对话人物、横竖配比滑杆与开关、角色／场景倾向、词性与词语重复边界、句式限制。区别是：五要素、角色场景三倾向、词性占比和极性都不再吃旧七库，而由七维标签（`descriptionObjects`、词性、数值极性等）投影；目标由作者自己调，关掉的规则既不算分也不算违规。自由的配比百分比、自由开关与自定目标回到产品中心。
+- **七区块的七维审校报告**：总览、工作台对照、语言校验、七维词库快照、标注正文、待核对问题、AI 提示词。总览环形读数是**作者目标综合达成度**（全部启用且可计算子规则等权）；工作台对照列出每项目标、实测、偏差和判定。它衡量“稿件离你的预期多远”，不是文学优劣分。
+- **规则恢复但不走老路**：对话由引号内文字识别；非引号句用七维投影到旁白、动作、情态、场景，逐词给可核对依据；角色与场景三倾向只统计已标注的 `-3…+3` 数值极性（正值正面、0 中性、负值负面，`null` 不参与、不按 0）。欧化句式、口语痕迹、句式多样性仍保留；词性占比、重复与句式约束重新参与工作台对照。
 - **词库与七维本体（v1.6.0 Taxonomy 2.0）**：保留 **3,105 条**旧内置词作为检索底表（4.4.0），另编入 32 条本项目编辑词。旧七库只作历史兼容，不再主导词库页或标注；受控词表唯一数据源为 `backend/taxonomy_registry.json`，`backend/taxonomy.py` 只加载、校验和查询词性、描写对象、客观领域、领域细分、意象功能、美学基调、数值极性七个维度的 175 个值。新增/停用标签走带版本与审计历史的治理 API／CLI，无需改源码枚举；当前是文件治理，不是在线编辑后台。词条以多值受控代码保存于 `backend/taxonomy_annotations.json`，同级 OR、跨维 AND，客观领域→细分按父级级联；数值极性 −3…+3 与未标注默认均不选中，`null` 不按 0 计。**本版仍是本体迁移基线：3,137 条中 2,549 条为 `provisional` 机器初标、476 条极性未标、48 条语境依赖；已逐词复核 37 条，另 27 个量词性短语经复核标为不适用（不再强填语义维），仍有 3,066 条为 `medium` 置信，`mind` 等新桶也仍过大；详见 [v1.6.0 报告 §3、§6](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#3-全量重标的实际做法与前后对照)。** 旧 v1.3.0 八维 Facets 口径已被取代。
 
 它离线运行在 `127.0.0.1`，不登录、不联网、不上传稿件；数据只写在本机数据目录。**AI 只是可选的最后一步**：报告里会生成一段包含规则、命中与问题位置的提示词，由你主动复制给任意外部 AI。
 
-详细规则、默认值、算法口径与迁移说明见完整手册：[docs/USER_GUIDE.md](docs/USER_GUIDE.md)。v1.0.0 基线契约见 [V4_CONTRACT.md](V4_CONTRACT.md)；**现行** [v1.6.0 七维重建报告](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md) 与 [重建需求书](docs/LEXICON_TAXONOMY_REBUILD_REQUIREMENTS.md) 为本版分类、标注和验收依据。v1.5.0 的 102 条词库补位（3,105 条 / 4.4.0）见 [docs/V1.5.0_LEXICON_REPORT.md](docs/V1.5.0_LEXICON_REPORT.md)，v1.4.0 的 450 条增补见 [docs/V1.4.0_LEXICON_REPORT.md](docs/V1.4.0_LEXICON_REPORT.md)；v1.3.0 的旧多维标签口径仅作历史留档。安全 / 数据 / 报告核心契约沿用 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md)；v1.0.1 的历史增量见 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md)。
+详细规则、默认值、算法口径与迁移说明见完整手册：[docs/USER_GUIDE.md](docs/USER_GUIDE.md)。v1.0.0 基线契约见 [V4_CONTRACT.md](V4_CONTRACT.md)；**现行** [v1.7.0 作者工作台报告](docs/V1.7.0_WORKBENCH_REPORT.md) 记录本轮在七维词库上重建工作台的口径、证据与边界；[v1.6.0 七维重建报告](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md) 与 [重建需求书](docs/LEXICON_TAXONOMY_REBUILD_REQUIREMENTS.md) 仍是在七维分类学与数据方面的依据，其中“移除工作台”的入口决定已由 v1.7.0 取代。v1.5.0 的 102 条词库补位（3,105 条 / 4.4.0）见 [docs/V1.5.0_LEXICON_REPORT.md](docs/V1.5.0_LEXICON_REPORT.md)，v1.4.0 的 450 条增补见 [docs/V1.4.0_LEXICON_REPORT.md](docs/V1.4.0_LEXICON_REPORT.md)；v1.3.0 的旧多维标签口径仅作历史留档。安全 / 数据 / 报告核心契约沿用 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md)；v1.0.1 的历史增量见 [docs/V1.0.1_CONTRACT_DELTA.md](docs/V1.0.1_CONTRACT_DELTA.md)。
 
 ## 功能亮点
 
 - **本地优先、开箱即用**：Windows 发布包是单文件自解压程序，双击启动本地服务并用 Edge 应用窗口打开；不会向任何服务器发请求，不需要账号或 API Key。
-- **只读文章，不先给文章定规格**：v1.6.0 工作台只读稿件本身，不要求先填写说话人或旧配比，也不再把写作偏好当成必须达成的比例。空人物列表可以开始审校；报告以七维词库映射、三项句面语言校验与待核对问题为依据，不给作品打综合分。
-- **旧规则仅保留为历史兼容**：旧默认配比（对话 55% / 旁白 15% / 动作 15% / 情态 6% / 场景 9%）、角色与场景倾向、词性占比与语境开关仍可在旧 `Workbench.tsx` 源码、历史数据与旧报告中查阅；现行 `WorkbenchV16.tsx` 不显示、不写入这些配置，v1.6 的七维报告也不呈现五级极性分布、三桶达成情况或角色偏差，更不会把它们写入 AI 提示词。
+- **作者的尺子，不是软件的戒律**：默认配比仍是可一键改动的起点（对话 55% / 旁白 15% / 动作 15% / 情态 6% / 场景 9%），滑杆始终合计 100%，也可关掉任一项；主要对话人物、逐角色与逐场景的正面／中性／负面目标、词性占比、重复上限与句式窗口都可调整或整体关闭。没有填写人物也可以审校；软件不会用自己的权重替你决定作品该怎么写。
 - **防止模板化对白**：对白句式模板 + **句首锚点**（人物名 / 人称代词 / 引号 / 其他）双检查；连续窗口内重复超限、或角色名反复出现在段首会提示。窗口 3 / 上限 3 这类会空转的设置会自动夹紧为 3 / 2。
-- **句面语言校验**：欧化句式（长定语、的/地/得连用、万能动词 + 抽象名词、……之一为高置信度；高置信度命中 1–4 处记 `warn`、≥5 处判 `fail`；`当……时` 仅低置信度提示、不计分；`每当……时` / `正当……时` 为自然句式，不计）、口语痕迹与句式多样性（含句首锚点）。「允许非正式表达」只改变高置信度问题的提示级别（warning / info）与说明，不改变命中数、校验结果或得分。旧词性占比、单类词频、重复次数、情绪配比与角色场景倾向的界面和规则源码保留兼容，但 v1.6 报告不计算也不展示这些项目。
+- **句面语言校验**：欧化句式（长定语、的/地/得连用、万能动词 + 抽象名词、……之一为高置信度；高置信度命中 1–4 处记 `warn`、≥5 处判 `fail`；`当……时` 仅低置信度提示、不计分；`每当……时` / `正当……时` 为自然句式，不计）、口语痕迹与句式多样性（含句首锚点）。「允许非正式表达」只改变高置信度问题的提示级别（warning / info）与说明，不改变命中数、校验结果或得分。v1.7.0 还把作者设定的词性占比、用词重复、句式多样性与句首锚点边界纳入「工作台对照」，按同一条新尺子判是否达到自设目标。
 - **3,105 条词底表（4.4.0）+ 32 条项目编辑词**：旧七库、五级极性、语境敏感词与 15 个言语行为仅作历史字段和旧报告兼容，不再是词库页、七维标注或新报告的主口径。现行数据存于 `backend/taxonomy_annotations.json`，受控词表存于 `backend/taxonomy_registry.json`。v1.5.0 的历史增补 102 条（情感 67、动作 5、神态 9、心理 9、外貌 12）见 [v1.5.0 报告 §2](docs/V1.5.0_LEXICON_REPORT.md#2-更新说明)；v1.4.0 新增 450 条的记录见 [v1.4.0 报告 §2](docs/V1.4.0_LEXICON_REPORT.md#2-更新说明)；v1.2.0 新增 175 条见 [v1.2.0 报告 §3](docs/V1.2.0_LEXICON_REPORT.md#3-增量构成)。
 - **同一个词，七张面孔（v1.6.0 七维标签页）**：词库页由 `LexiconV16.tsx` 接管，旧「题材快捷」和旧七库主导导航退出当前界面。七维各有完整筛选与画像；同维多选 OR、跨维 AND，一级领域只显示所属细分并随结果收敛；数值极性支持 −3…+3 与未标注，复合极性／语境反转／唤醒度是独立标签；词画像同时展示同维多值。报告的总览、七维聚合（`TaxonomyReportSection.tsx`）、标注正文与 AI 提示词都使用这套七维口径，不再用旧标签渲染或统计。旧报告的旧字段原样保留不回溯；v1.3.0 的八维旧口径仅作历史资料。
-- **报告可追溯**：每条纳入的待核对问题附原文摘句、段落定位与依据；逐词可在「标注正文」悬停查看七维标签、数值极性（−3…+3，未标注为 `null`）与复核状态；可从问题跳回正文。旧版的配比对照、命中字数 `hitWordChars` 与其他旧统计仍保留在旧报告的 JSON 兼容字段中，不再进入 v1.6 报告的现行界面、Markdown 或 AI 提示词。
+- **报告可追溯**：每条纳入的待核对问题附原文摘句、段落定位与依据；逐词可在「标注正文」悬停查看七维标签、数值极性（−3…+3，未标注为 `null`）与复核状态；可从问题跳回正文。新增的「工作台对照」逐项同时展示作者目标和当前实测、偏差、判定与得分，并可从占比行定位命中词；角色／场景倾向与用词指纹也用七维数值极性重新聚合，不再展示旧五级标签。
 - **历史与撤回**：最多保留 30 份报告；支持多选批量删除与 8 秒内撤销，过期或离页后彻底删除；词库删除有二次确认，确认后 15 秒内可撤销。
-- **带走结果**：导出 Markdown / JSON、打印，或复制 AI 提示词再接给外部工具。v1.6.0 的新报告 Markdown 与提示词走七维口径，不再附旧十区、旧七库、五级极性、三桶或综合得分，也不把旧体系写成给外部 AI 的约束。旧报告仍可打开但不自动重算，旧字段只作历史兼容。
-- **完整验证与边界**：v1.6.0 后端全量 **354** 项单测（十二套件，3 项可选语料复核默认 skip，`OK`）。`test_taxonomy_v16` 14 项覆盖七维受控值、父子约束、回归样例、版本联动、复核状态与空值语义、报告集成，`test_taxonomy_registry` 4 项覆盖数据化受控词表的增改审计、停用恢复、非法输入拒绝与独立进程读取；旧八维关键词口径已由它正式取代。前端 TypeScript/Vite 构建通过；2026-12-24 工作台入口补修为七维只读版后再次重建两件 EXE，SFX 的真实 HTTP 冒烟与两 EXE `--version` 通过，并用无头 Chromium 在 1480 / 820 / 390 宽实拍、验证无横向溢出、无旧工作台控件、可从工作台进入报告。**这是无头冒烟和截图证据，不是完整 Playwright 交互验收；也没有全量逐词人工复核。** 详见 [v1.6.0 报告 §5、§8](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#5-验证与发布) 与 §6。v1.5.0 及更早的历史验收仍见各自版本报告。
+- **带走结果**：导出 Markdown / JSON、打印，或复制 AI 提示词再接给外部工具。v1.7.0 的 Markdown 与提示词会写入作者自设的工作台目标与实测偏差，并继续走七维词库证据链；旧报告仍可打开但不自动重算，旧字段只作历史兼容。
+- **完整验证与边界**：v1.7.0 后端全量 **365** 项单测（十三套件，3 项可选语料复核默认 skip，`OK`），其中新增 `test_taxonomy_v17` 11 项覆盖目标归一、份额投影、逐角色／场景归属、空值与开关、报告与导出集成。前端 TypeScript/Vite 构建通过；构建脚本与 SFX 真实 HTTP 冒烟、两 EXE `--version`、1480 / 820 / 390 宽无头实拍与无横向溢出检查见 [v1.7.0 报告](docs/V1.7.0_WORKBENCH_REPORT.md)。**无头冒烟和截图不是完整 Playwright 交互验收；也没有全量逐词人工复核。** 词库数据质量边界仍见 [v1.6.0 报告 §6](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#6-明确未完成项需后续批次)。
 
 ## 界面预览
 
@@ -101,7 +100,13 @@
 | --- | --- |
 | ![词库多维索引 1440](docs/screenshots/v1.3.0-lexicon-facets-1440.png) | ![词库多维索引 390](docs/screenshots/v1.3.0-lexicon-facets-390.png) |
 
-**v1.6.0 界面实拍（现行；七维 Taxonomy 2.0，字体与界面已回归暖纸编辑风）**（工作台 1480×940 / 390×900，其余 1480×940；完整尺寸见 [docs/screenshots](docs/screenshots)）：
+**v1.7.0 界面实拍（现行；七维词库是尺子，作者工作台重新回到画面中心）**（1480×940；窄屏另见 820／390 冒烟记录与 [v1.7.0 报告](docs/V1.7.0_WORKBENCH_REPORT.md)）：
+
+| 作者工作台 · 七维口径与配比 | 审校报告 · 工作台对照 | 审校报告 · 逐角色倾向 |
+| --- | --- | --- |
+| ![v1.7 作者工作台](docs/screenshots/v1.7.0-workbench-1480.png) | ![v1.7 工作台对照](docs/screenshots/v1.7.0-report-workbench-1480.png) | ![v1.7 逐角色倾向](docs/screenshots/v1.7.0-report-workbench-tendency-1480.png) |
+
+**v1.6.0 界面实拍（上一版；只读工作台入口已被 v1.7.0 撤销，其余七维界面继续沿用）**（工作台 1480×940 / 390×900，其余 1480×940；完整尺寸见 [docs/screenshots](docs/screenshots)）：
 
 | 七维词库 · 词条与画像 | 七维词库 · 词画像特写 | 审校报告 · 七维词库画像 |
 | --- | --- | --- |
@@ -117,18 +122,18 @@
 | 前端 | React 18 + TypeScript 5.7 + Vite 6 + lucide-react（构建产物 `web/dist/` 由构建生成，不入库） |
 | 桌面壳 | PyInstaller onefile / onedir + C# 自解压启动器（.NET Framework `csc.exe`）；Edge `--app` 应用窗口 |
 | 存储 | `<数据目录>/state.json`（原子写）+ `exports/`；无数据库、无账号、无遥测 |
-| 测试 | Python `unittest`（354 项，十二套件，3 项可选语料复核默认 skip）；v1.6.0 使用无头 Chromium 做工作台→报告冒烟、视口实拍与溢出检查；旧版 Playwright 验收脚本未随仓库分发、未整套重跑 |
+| 测试 | Python `unittest`（365 项，十三套件，3 项可选语料复核默认 skip）；v1.7.0 使用无头 Chromium 做工作台→报告冒烟、视口实拍与溢出检查；旧版 Playwright 验收脚本未随仓库分发、未整套重跑 |
 | 发布 | Windows 10/11 x64；`build.ps1` 一键完成前端 → PyInstaller → SFX → 冒烟 |
 
 ## 安装方式
 
 ### 方式一：Windows 发布包（推荐）
 
-> **v1.6.0 说明**：本版最终重新打包 `release\章法.exe`（SFX，10,257,408 字节，SHA-256 `7722971A3F86FEBAD5BB1F2260820AAE2CBD3C52BA41C4EEAD452244FEEB9D81`）与 `release\章法-pyinstaller.exe`（10,077,711 字节，SHA-256 `56C2E8D4D761E93421E113534642DE70189734DBF07383D56BEB3B9891821D14`），并生成 `章法-v1.6.0-win64.zip`（GitHub Release 资产名 `zhangfa-v1.6.0-win64.zip`）；两件均通过 `--version`，SFX 通过健康检查与审校冒烟，完整哈希见根 `SHA256SUMS.txt` 与 [v1.6.0 报告 §5–§8](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#5-验证与发布)。本次治理更新、复核补记、报告总览首屏压叠修复与**工作台入口七维化**随两件 EXE 打包 `taxonomy_registry.json` 与更新后的 `taxonomy_annotations.json`，SFX 真实 HTTP 冒烟 `/api/health`、`/api/bootstrap`、`/api/check`、`/api/export` 全通过。旧 v1.5.0 及更早的发布 zip 保留为历史副本，不含本版七维本体与新词库页／新工作台。**v1.6.0 是 Taxonomy 2.0 迁移基线：自动初标与语义验收边界见报告 §6。**
+> **v1.7.0 说明**：本版在 Taxonomy 2.0 七维口径上恢复作者工作台，最终重新打包 `release\章法.exe`（SFX，10,038,784 字节，SHA-256 `71B0371C30CD241D1017B94600719E878FF07C82258455BD13F7E81E57B75405`）与 `release\章法-pyinstaller.exe`（10,122,308 字节，SHA-256 `DA9F028C826DB0DE1FA24FA4C74884F0C83A7B972B857EC11F2DC4F844E5C773`），并生成 `章法-v1.7.0-win64.zip`（GitHub Release 资产名 `zhangfa-v1.7.0-win64.zip`）；两件均通过 `--version`（`章法 1.7.0`），SFX 通过健康检查与审校冒烟，完整哈希见根 `SHA256SUMS.txt` 与 [v1.7.0 报告 §6](docs/V1.7.0_WORKBENCH_REPORT.md#6-验证与发布)。本次打包包含更新后的七维词库数据快照与新的作者工作台、报告和导出路径。旧 v1.6.0 的只读稿纸包及 v1.5.0 及更早的发布 zip 保留为历史副本；v1.6.0 是 Taxonomy 2.0 迁移基线，自动初标与语义验收边界见 [v1.6.0 报告 §6](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#6-明确未完成项需后续批次)。
 
 **要求**：Windows 10/11 x64；建议安装 Microsoft Edge（找不到时会回退到系统默认浏览器）。
 
-1. 在本仓库的 **Releases** 页（或仓库根目录）获取 `zhangfa-v1.6.0-win64.zip`（本地产物为 `章法-v1.6.0-win64.zip`；Git 仓库不提交发布包，见 `.gitignore`），解压到普通本地目录（例如桌面或用户目录下的普通文件夹；**不要**在低完整性 / 沙箱目录里直接运行，详见 [故障排查](docs/USER_GUIDE.md#112-故障排查)）。若仍看到 `v1.5.0` 或更早的包，它们仍是旧七库/旧多维标签界面，不含 v1.6.0 的七维分类学。
+1. 在本仓库的 **Releases** 页（或仓库根目录）获取 `zhangfa-v1.7.0-win64.zip`（本地产物为 `章法-v1.7.0-win64.zip`；Git 仓库不提交发布包，见 `.gitignore`），解压到普通本地目录（例如桌面或用户目录下的普通文件夹；**不要**在低完整性 / 沙箱目录里直接运行，详见 [故障排查](docs/USER_GUIDE.md#112-故障排查)）。若仍看到 `v1.6.0` 或更早的包，它们仍是只读稿纸入口或旧七库/旧多维标签界面，不含本版恢复的作者工作台。
 2. 双击 `release\章法.exe`。
    - 首次运行会解出自带运行时到 `%TEMP%\ZhangfaRuntime\v<版本>`，随后启动本地服务并打开 Edge 应用窗口。
    - 若 Windows SmartScreen 提示「Windows 已保护你的电脑」，选择「更多信息 → 仍要运行」。
@@ -171,10 +176,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ### 运行测试
 
 ```powershell
-python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_engine_w3w4 backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 backend.tests.test_lexicon_v42 backend.tests.test_lexicon_v43 backend.tests.test_lexicon_v44 backend.tests.test_taxonomy_v16 backend.tests.test_taxonomy_registry -v
+python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_engine_w3w4 backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 backend.tests.test_lexicon_v42 backend.tests.test_lexicon_v43 backend.tests.test_lexicon_v44 backend.tests.test_taxonomy_v16 backend.tests.test_taxonomy_v17 backend.tests.test_taxonomy_registry -v
 ```
 
-当前十二个套件共 **354** 项（v1.6.0 用 `test_taxonomy_v16` 14 项替代原 `test_facets` 20 项，并增加 `test_taxonomy_registry` 4 项；其余套件沿用）。其中 3 项是可选的语料出处复核：把环境变量 `ZHANGFA_CORPUS_DIR` 指向与 v4 采词时一致的 28 篇本地语料副本才启用；未设置或本地语料副本已被编辑（篇数 / 字数口径变化）时自动 skip，其余测试可在任意克隆中直接运行。
+当前十三个套件共 **365** 项（v1.7.0 新增 `test_taxonomy_v17` 11 项；v1.6.0 用 `test_taxonomy_v16` 14 项替代原 `test_facets` 20 项，并增加 `test_taxonomy_registry` 4 项；其余套件沿用）。其中 3 项是可选的语料出处复核：把环境变量 `ZHANGFA_CORPUS_DIR` 指向与 v4 采词时一致的 28 篇本地语料副本才启用；未设置或本地语料副本已被编辑（篇数 / 字数口径变化）时自动 skip，其余测试可在任意克隆中直接运行。
 
 ## API 配置说明
 
@@ -189,7 +194,7 @@ python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_f
 
 ### 本地 HTTP API
 
-所有请求 / 响应为 UTF-8 JSON。v1.0.0 的错误体为 `{"error": "..."}`；v1.0.1 起并发与请求校验错误另带 `code` 与 `revision`（如 `{"error":"…","code":"revision_conflict","revision":12}`）。v1.1.0 新增：重复词条 id 返回 `422 duplicate_lexicon_id`；数值越界返回 400/422 且不落盘；未预期的服务端失败统一为 `500 {"error":"服务器内部错误，请稍后重试或查看日志","code":"internal_error"}`（不回显内部异常）；`bootstrap.meta` 增加 `engineVersion`。v1.2.0 不改 API 结构，`bootstrap` 的 `lexicon` 默认 2,553 条（4.2.0）。v1.3.0 新增 `bootstrap.facets`、`report.facets` 与可选的 `project.analysisOptions.contextAi`；其余旧字段不变。v1.4.0 不改 API 结构，`bootstrap` 的 `lexicon` 默认 3,003 条（4.3.0），`facets` 自动覆盖 3,003 条。v1.5.0 同样不改 API 结构，`bootstrap` 的 `lexicon` 默认 3,105 条（4.4.0），`facets` 自动覆盖 3,105 条。v1.6.0 端点不变，`bootstrap.facets` 升为 **schema 2.0.0 的七维目录与标注**（`taxonomyVersion`、`dimensions`、`entries`、`stats`、`method`、`batch`）；`/api/check` 的报告 `facets` 同步使用七维新口径；旧报告字段仍可读但不重算。完整字段见 [docs/V1.3.0_FACETS_REPORT.md](docs/V1.3.0_FACETS_REPORT.md) 与 [docs/V1.1.0_CONTRACT_DELTA.md](docs/V1.1.0_CONTRACT_DELTA.md)。
+所有请求 / 响应为 UTF-8 JSON。v1.0.0 的错误体为 `{"error": "..."}`；v1.0.1 起并发与请求校验错误另带 `code` 与 `revision`（如 `{"error":"…","code":"revision_conflict","revision":12}`）。v1.1.0 新增：重复词条 id 返回 `422 duplicate_lexicon_id`；数值越界返回 400/422 且不落盘；未预期的服务端失败统一为 `500 {"error":"服务器内部错误，请稍后重试或查看日志","code":"internal_error"}`（不回显内部异常）；`bootstrap.meta` 增加 `engineVersion`。v1.2.0 不改 API 结构，`bootstrap` 的 `lexicon` 默认 2,553 条（4.2.0）。v1.3.0 新增 `bootstrap.facets`、`report.facets` 与可选的 `project.analysisOptions.contextAi`；其余旧字段不变。v1.4.0 不改 API 结构，`bootstrap` 的 `lexicon` 默认 3,003 条（4.3.0），`facets` 自动覆盖 3,003 条。v1.5.0 同样不改 API 结构，`bootstrap` 的 `lexicon` 默认 3,105 条（4.4.0），`facets` 自动覆盖 3,105 条。v1.6.0 端点不变，`bootstrap.facets` 升为 **schema 2.0.0 的七维目录与标注**（`taxonomyVersion`、`dimensions`、`entries`、`stats`、`method`、`batch`）；`/api/check` 的报告 `facets` 同步使用七维新口径；旧报告字段仍可读但不重算。v1.7.0 另在 `/api/check` 报告新增 `report.workbench`（作者目标的七维实测与综合达成度），`bootstrap.meta.engineVersion` 升为 `4.5.0`；旧报告无该字段或为 `null`。完整字段见 [docs/V1.7.0_WORKBENCH_REPORT.md](docs/V1.7.0_WORKBENCH_REPORT.md)。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -236,8 +241,8 @@ $result  = Invoke-RestMethod -Method Post -Uri "$base/api/check" `
   -Headers @{ 'If-Match' = '"' + $state.revision + '"' } `
   -ContentType 'application/json; charset=utf-8' `
   -Body (@{ project = $project } | ConvertTo-Json -Depth 20)
-$result.report.score          # 0–100
-$result.report.verdict        # 示例稿：good
+$result.report.workbench.score        # 作者目标达成度 0–100（示例默认 43）
+$result.report.workbench.verdict      # good=贴近预期 / ok=尚有偏差 / low=偏离预期
 $result.revision              # 本次提交后的最新 revision
 ```
 
@@ -245,11 +250,11 @@ $result.revision              # 本次提交后的最新 revision
 
 ## 使用流程
 
-1. **给稿**：在「审校工作台」粘贴或导入 `.txt`（≤ 2 MB，UTF-8），或点「载入示例」。页面只要求稿纸上的正文；旧版的标题／章节名、主要对话人物输入与自动保存兼容数据不再显示在前台表单。
-2. **直接看七维口径**：现行工作台不要求先定规矩。右栏说明本版七维词库的判断方式，并实时显示从词库目录读取的七个维度与标签数量；没有旧的配比滑杆、角色倾向、词性占比、极性目标或语境开关。
-3. **开始审校**：点击「开始审校」；v1.6.0 报告呈现六个区块——总览、语言校验、七维词库快照、标注正文、待核对问题、AI 提示词，可从问题跳回正文。审校不强制主要对话人物，空人物列表也可生成报告。
-4. **读报告与改稿**：先看总览的词库映射覆盖率与来源范围（它是覆盖率，不是质量评分），再看语言校验、七维快照与待核对问题；句式违规窗口与句首锚点会给出原文与改法。需要外部 AI 协助时复制「AI 提示词」。
-5. **导出 / 回看**：导出 Markdown / JSON 或打印；在「历史记录」按标题、章节、摘要、判定筛选，支持多选批量删除与 8 秒内撤销。旧报告仍可打开，旧规则生成的字段不会作为 v1.6 七维报告的依据或自动重算。旧版工作台页面若要重现，只能从旧版本源码回退；当前入口始终是 `WorkbenchV16.tsx`。
+1. **给稿**：在「审校工作台」粘贴或导入 `.txt`（≤ 2 MB，UTF-8），或点「载入示例」。稿纸的标题／章节名、自动保存和正文校验照旧；主要对话人物只是可增删的规则变量，不填也能审校。
+2. **先定你自己的尺子（也可全用默认）**：右栏编辑主要对话人物、五要素配比（各项可开关，合计 100%）、角色／场景正负中倾向、词性占比要求、用词重复与句式边界。新工作台的五要素与倾向不再读旧七库字段；每组都实时说明依据的是哪一维七维标签。改完滑杆或开关会随项目自动保存。
+3. **开始审校**：点击「开始审校」；v1.7.0 报告呈现七个内容区块——总览、工作台对照、语言校验、七维词库快照、标注正文、待核对问题、AI 提示词，可从问题跳回正文。无主要人物或全部规则关闭也能生成报告；没有启用规则时不虚构综合分。
+4. **读报告与改稿**：总览环形读数是“稿件相对你刚才设定目标的综合达成度”；「工作台对照」逐项展示目标、实测、偏差、判定和子规则得分，并列出角色／场景与用词实例。再看语言校验、七维快照与待核对问题；最后复制「AI 提示词」时，它会把作者目标与偏差一并交给外部 AI。
+5. **导出 / 回看**：导出 Markdown / JSON 或打印；在「历史记录」按标题、章节、摘要、判定筛选，支持多选批量删除与 8 秒内撤销。旧报告仍可打开，旧规则生成的字段不会作为 v1.7 报告的自动重算依据；v1.6 的只读入口已撤销，当前入口是 `Workbench.tsx`（引擎已新接七维）。
 6. **词库与标签**：现行页面用七维筛选、搜索与词条画像；同维多选 OR、跨维 AND，可按维展开／折叠或清除，并查看数值极性 −3…+3 与未标注（`null` 不计入均值）。旧右键编辑界面不再主导当前路由，历史自定义词条和旧报告字段仍兼容保留。
 
 ## 项目结构
@@ -259,7 +264,8 @@ zhangfa/
 ├─ app.py                     启动器：CLI / 数据目录 / 本地服务 / Edge 应用窗口
 ├─ build.ps1                  一键构建：前端 → PyInstaller → SFX → 完整性标签 → 冒烟
 ├─ backend/                   纯标准库 Python 后端
-│  ├─ engine.py               审校引擎：切分、词库命中、六项校验、评分、报告、提示词
+│  ├─ engine.py               审校引擎：切分、七维词库命中、工作台/语言校验、报告、提示词
+│  ├─ taxonomy_workbench.py   v1.7 作者工作台：目标归一、七维配比投影、角色场景极性聚合、作者目标达成度
 │  ├─ taxonomy.py              Taxonomy 2.0 本体加载、校验与查询（不再保存标签枚举）
 │  ├─ taxonomy_registry.json   受控词表唯一数据源：7 维 175 值、层级、稳定代码与启停（随 EXE 打包）
 │  ├─ taxonomy_registry_admin.py 标签数据治理：新增/停用、版本 bump、审计 history、原子写入
@@ -272,15 +278,16 @@ zhangfa/
 │  ├─ server.py               本地 HTTP API 与静态资源托管
 │  └─ tests/                  unittest 套件（沿用各版本回归套件；v1.6.0 以 test_taxonomy_v16 取代 test_facets）
 ├─ web/                       React + TypeScript + Vite 前端
-│  ├─ src/pages/              WorkbenchV16（现行入口）/ LexiconV16 / Report / TaxonomyReportSection / History；旧 Workbench.tsx 仅保留回退
+│  ├─ src/pages/              Workbench（v1.7 现行入口，已接七维）/ LexiconV16 / Report / WorkbenchReportSection / TaxonomyReportSection / History
 │  ├─ src/lib/                类型、常量、全局状态与 API 客户端
 │  └─ dist/                   构建产物（.gitignore 已忽略）
 ├─ packaging/sfx/Program.cs   C# 自解压启动器
 ├─ docs/
 │  ├─ USER_GUIDE.md           完整使用手册（原 README；规则 / 数据 / 构建 / API 全解）
 │  ├─ OPEN_SOURCE_AUDIT.md    开源前敏感信息与隐私检查报告
-│  ├─ LEXICON_TAXONOMY_REBUILD_REQUIREMENTS.md  **现行** v1.6.0 七维重建需求书（原始输入）
-│  ├─ V1.6.0_TAXONOMY_REBUILD_REPORT.md **现行** v1.6.0 实现、实测、边界与未完成项
+│  ├─ LEXICON_TAXONOMY_REBUILD_REQUIREMENTS.md  v1.6.0 七维重建需求书（原始输入；数据边界仍现行）
+│  ├─ V1.7.0_WORKBENCH_REPORT.md **现行** v1.7.0 作者工作台恢复：口径、实测、验证与边界
+│  ├─ V1.6.0_TAXONOMY_REBUILD_REPORT.md 上一版 v1.6.0 实现、实测、未完成项（工作台入口决定已被 v1.7 纠正）
 │  ├─ V1.5.0_LEXICON_REPORT.md       v1.5.0 词库 4.4.0 缺口补位、验证与边界（历史）
 │  ├─ V1.4.0_LEXICON_REPORT.md       v1.4.0 词库 4.3.0 增补、验证与边界
 │  ├─ V1.3.0_FACETS_REPORT.md        v1.3.0 旧八维标签：已被 v1.6.0 Taxonomy 2.0 取代（历史留档）
@@ -291,7 +298,7 @@ zhangfa/
 │  ├─ V1.0.1_IMPLEMENTATION_REPORT.md v1.0.1 实施、验证与未完成项
 │  ├─ scripts/taxonomy_registry_admin.py（位于仓库 scripts/） validate / add-tag / set-active 命令行
 │  ├─ scripts/build_taxonomy_annotations.py（位于仓库 scripts/）生成七维标注快照与覆写
-│  └─ screenshots/            界面截图（v1.6.0 现行实拍 + v1.3.0 / v1.1.0 / v4 历史）
+│  └─ screenshots/            界面截图（v1.7.0 现行实拍 + v1.6.0 及更早历史）
 ├─ vendor/pyinstaller/        离线 PyInstaller 依赖（构建打包用）
 ├─ V4_CONTRACT.md             v4 数据模型与评审口径基线契约；V2 / V3 为历史留档
 ├─ LICENSE                    MIT
@@ -313,9 +320,10 @@ zhangfa/
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 完整使用手册：工作台 / 报告、六项算法、词库、迁移、测试、构建、故障排查、HTTP API |
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 历史完整手册：七区旧规则、算法、词库、迁移、测试、构建、故障排查、HTTP API；现行入口与算法口径以 v1.7.0 报告和顶部版本说明为准 |
 | [docs/LEXICON_TAXONOMY_REBUILD_REQUIREMENTS.md](docs/LEXICON_TAXONOMY_REBUILD_REQUIREMENTS.md) | v1.6.0 的七维本体、关系、交互与验收需求书（原始输入） |
-| [docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md) | **现行** v1.6.0 Taxonomy 2.0：本体、重标前后统计、回归样例、构建与测试证据、**未达到的 DoD 与后续治理项** |
+| [docs/V1.7.0_WORKBENCH_REPORT.md](docs/V1.7.0_WORKBENCH_REPORT.md) | **现行** v1.7.0 作者工作台：为什么恢复、七维投影口径、公式、前后对比、实测验证与边界 |
+| [docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md) | v1.6.0 Taxonomy 2.0：本体、重标前后统计、回归样例、构建与测试证据、**未达到的 DoD 与后续治理项**；工作台入口决定已被 v1.7.0 取代 |
 | [docs/V1.5.0_LEXICON_REPORT.md](docs/V1.5.0_LEXICON_REPORT.md) | v1.5.0 词库 4.4.0 补位：缺口筛查、候选复审、102 条分类、验证、构建与边界 |
 | [docs/V1.4.0_LEXICON_REPORT.md](docs/V1.4.0_LEXICON_REPORT.md) | v1.4.0 词库 4.3.0 增补：450 条分类、未改项、十套件验证、构建与边界 |
 | [docs/V1.3.0_FACETS_REPORT.md](docs/V1.3.0_FACETS_REPORT.md) | v1.3.0 旧八维标签：−2…+2 极性、语境候选、短语初筛、词库多维索引、十区报告；**已被 v1.6.0 取代，历史留档** |
@@ -329,7 +337,7 @@ zhangfa/
 | [docs/OPEN_SOURCE_AUDIT.md](docs/OPEN_SOURCE_AUDIT.md) | 推送 GitHub 前的密钥扫描、隐私与可移植性检查 |
 | [SHA256SUMS.txt](SHA256SUMS.txt) | 发布件与随附文档的 SHA-256 清单 |
 
-版本号含义：应用 `1.6.0`（`backend/__init__.py`、`/api/health`、`/api/bootstrap` 的 `meta.version`）；引擎 `4.4.0`（报告 `engineVersion`、`/api/bootstrap` 的 `meta.engineVersion`）；内置词库种子仍为 `4.4.0`（3,105 条，state 的 `lexiconSeedVersion`）；分类学本体 `2.0.0`；`facets` 层自身 schema 为 `2.0.0`；`state.json` 的 `version` 仍为 `1`。v1.0.0 / v1.0.1 / v1.1.0 / v1.2.0 / v1.3.0 / v1.4.0 / v1.5.0 的历史报告与旧 `USER_GUIDE` 数字不回溯改写。
+版本号含义：应用 `1.7.0`（`backend/__init__.py`、`/api/health`、`/api/bootstrap` 的 `meta.version`）；引擎 `4.5.0`（报告 `engineVersion`、`/api/bootstrap` 的 `meta.engineVersion`）；内置词库种子仍为 `4.4.0`（3,105 条，state 的 `lexiconSeedVersion`）；分类学本体 `2.0.0`；`facets` 层自身 schema 为 `2.0.0`；`state.json` 的 `version` 仍为 `1`。v1.0.0 / v1.0.1 / v1.1.0 / v1.2.0 / v1.3.0 / v1.4.0 / v1.5.0 / v1.6.0 的历史报告与旧 `USER_GUIDE` 数字不回溯改写。
 
 ## 已知限制
 
@@ -345,7 +353,7 @@ zhangfa/
 - **性能边界**：50 万字长文可完成审校（v1.1.0 实测约 20 秒，期间界面显示「正在审校…」；检查期间并发 `/api/bootstrap`、`/api/reports` 实测最大 0.25s / 0.33s，完整大报告详情约 54.6 MB、约 1.38s；`POST /api/export` 仍持全局锁，Markdown 约 1 秒、JSON 约 3.3 秒，期间并发读会等待）；v1.3.0 新增 facet 派生、语境与短语扫描，未在大稿上重跑这套浏览器性能基准；词库页默认按组窗口化，仅当用户显式点「显示全部」时回到全量渲染，属于已知的显式慢路径。打印已减少分页与样式体积，但全部词条展开打印仍较慢。
 - **v1.6.0 发布包与副本**：`章法-v1.6.0-win64.zip`（GitHub Release 资产名 `zhangfa-v1.6.0-win64.zip`）与根 `SHA256SUMS.txt` 按最终交付文件重算；ZIP 只收录发布 EXE、说明文档、截图与内层校验单，不替代源码仓库。v1.5.0 及更早的发布 zip 保留为历史副本，不含 v1.6.0 的 Taxonomy 2.0。
 - **数据规模**：最多 30 份历史报告；词库上限 5,000 条；导入 `.txt` ≤ 2 MB；JSON 请求体 ≤ 8 MB。
-- **不替代作者**：报告是七维词库映射与句面规则的体检单，不是文学裁判，也不替作者预设作品应写成什么样；工具不会自动改正文。
+- **不替代作者**：工作台是作者自定目标、七维词库是尺子；报告衡量预期达成度，不是文学裁判，也不替作者预设作品应写成什么样；工具不会自动改正文。比例投影仍是规则推断（例如引号外句若同时命中七维动作与情态，情态优先、动作次之、其他归旁白），会显示每类命中的词与证据，可关闭规则或调整目标。
 
 完整限制与排障表见 [docs/USER_GUIDE.md §11](docs/USER_GUIDE.md#11-已知限制与故障排查)。
 
@@ -356,7 +364,7 @@ zhangfa/
 1. 阅读 [V4_CONTRACT.md](V4_CONTRACT.md) 与 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)，保持报告字段、评分与默认值向后兼容。
 2. 修改后至少运行：
    ```powershell
-    python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_engine_w3w4 backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 backend.tests.test_lexicon_v42 backend.tests.test_lexicon_v43 backend.tests.test_lexicon_v44 backend.tests.test_taxonomy_v16 backend.tests.test_taxonomy_registry -v
+    python -X utf8 -m unittest backend.tests.test_engine backend.tests.test_engine_fixes backend.tests.test_engine_w3w4 backend.tests.test_server backend.tests.test_backend_fixes backend.tests.test_lexicon_v3 backend.tests.test_lexicon_v4 backend.tests.test_lexicon_v42 backend.tests.test_lexicon_v43 backend.tests.test_lexicon_v44 backend.tests.test_taxonomy_v16 backend.tests.test_taxonomy_v17 backend.tests.test_taxonomy_registry -v
    ```
    若改动前端，请运行 `cd web; pnpm build` 确认 TypeScript 与构建通过。
 3. 不要提交 `state.json`、`.env`、`exports/` 或 `release/` 等生成物；新词库 / 判定规则变更请同步更新契约与文档。

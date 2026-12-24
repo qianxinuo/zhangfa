@@ -104,6 +104,8 @@ import type { BadgeTone } from '../components/ui';
 import { clamp, cn, formatDateTime } from '../lib/utils';
 import './report.css';
 import TaxonomyReportSection from './TaxonomyReportSection';
+import WorkbenchReportSection from './WorkbenchReportSection';
+import type { WbWorkbench } from './WorkbenchReportSection';
 
 type Verdict = Report['verdict'];
 
@@ -113,6 +115,7 @@ type Verdict = Report['verdict'];
 
 const SECTIONS = [
   { id: 'report-overview', label: '总评' },
+  { id: 'report-workbench', label: '工作台对照' },
   { id: 'report-balance', label: '配比对照' },
   { id: 'report-language', label: '语言校验' },
   { id: 'report-polarity', label: '角色与场景倾向' },
@@ -127,7 +130,7 @@ const SECTIONS = [
 type SectionId = (typeof SECTIONS)[number]['id'];
 // v1.6 起，报告只导航到不依赖旧七库/五级极性的章节。
 const V16_SECTION_IDS = new Set<SectionId>([
-  'report-overview', 'report-language', 'report-facets', 'report-annotations', 'report-issues', 'report-prompt',
+  'report-overview', 'report-workbench', 'report-language', 'report-facets', 'report-annotations', 'report-issues', 'report-prompt',
 ]);
 type ExportFormat = 'md' | 'json';
 type IssueFilter = 'all' | IssueSeverity;
@@ -431,7 +434,7 @@ function fmtAbs(value: number): string {
 }
 
 /** 当前引擎版本的回退值：仅当 bootstrap.meta.engineVersion 暂缺时使用；后端就绪后以 meta 为准。 */
-const FALLBACK_ENGINE_VERSION = '4.4.0';
+const FALLBACK_ENGINE_VERSION = '4.5.0';
 
 /**
  * 档案编号展示格式：rep_20261221_213721_3465ea → REP-20261221-3465EA。
@@ -813,6 +816,7 @@ interface NormalizedReport {
   engine: string;
   version: string;
   facets: FacetReport | null;
+  workbench: WbWorkbench | null;
 }
 
 /**
@@ -1846,6 +1850,9 @@ function normalizeReport(report: Report): NormalizedReport {
     engine: text(rawMeta?.engine).trim(),
     version: rawVersion,
     facets: report.facets && typeof report.facets === 'object' ? report.facets : null,
+    workbench: (report as Report & { workbench?: WbWorkbench | null }).workbench && typeof (report as Report & { workbench?: unknown }).workbench === 'object'
+      ? (report as Report & { workbench?: WbWorkbench | null }).workbench ?? null
+      : null,
   };
 }
 
@@ -2494,6 +2501,15 @@ function ReportHero({ data }: { data: NormalizedReport }) {
   const facetSummary = data.facets?.summary as any;
   const coverage = facetSummary?.coverage ?? null;
   const polarity = facetSummary?.polarity ?? null;
+  const workbench = data.workbench;
+  const workbenchScore = workbench && typeof workbench.score === 'number' ? workbench.score : null;
+  const hasWorkbenchScore = workbenchScore !== null;
+  const workbenchHeadline =
+    workbench?.verdict === 'good'
+      ? '贴近预期，仍可精修'
+      : workbench?.verdict === 'ok'
+        ? '与约定尚有偏差'
+        : '离你的预期还有距离';
   const hitCount = Number.isFinite(Number(coverage?.markCount))
     ? Number(coverage.markCount)
     : data.stats.totalHits;
@@ -2532,6 +2548,12 @@ function ReportHero({ data }: { data: NormalizedReport }) {
     { label: '未标注极性', value: fmtInt(unratedCount), unit: '次', note: 'null 不按 0 计 · 不参与均值' },
     { label: '映射覆盖', value: `${taggedRate}`, unit: '%', note: `未命中 ${fmtInt(unmappedHits)} 次 · 可补录登记表` },
   ];
+  const ringScore = hasWorkbenchScore ? workbenchScore : taggedRate;
+  const ringLabel = hasWorkbenchScore ? '综合达成度' : '词库映射';
+  const ringUnit = hasWorkbenchScore ? '/ 100' : '%';
+  const ringNote = hasWorkbenchScore
+    ? `由 ${fmtInt(workbench?.enabledRuleCount ?? 0)} 项启用规则等权合成 · 达标 ${fmtInt(workbench?.passCount ?? 0)} / 有偏差 ${fmtInt(workbench?.warnCount ?? 0)} / 未达标 ${fmtInt(workbench?.failCount ?? 0)}`
+    : `已映射 ${fmtInt(mappedHits)} / ${fmtInt(hitCount)} 处 · 只展示可复算的映射结果`;
 
   return (
     <section
@@ -2549,40 +2571,42 @@ function ReportHero({ data }: { data: NormalizedReport }) {
             01
           </span>
           <span className="report-hero__kicker-line" aria-hidden="true" />
-          <span>七维词库快照 · TAXONOMY 2.0</span>
+          <span>作者工作台 × 七维词库 · AUTHOR WORKBENCH</span>
         </div>
         <span className="report-hero__stamp">
-          {data.facets?.schemaVersion?.startsWith('2.0') ? '七维口径 · v1.6' : '旧版快照 · 建议重新审校'}
+          {data.facets?.schemaVersion?.startsWith('2.0') ? '七维口径 · v1.7' : '旧版快照 · 建议重新审校'}
         </span>
       </div>
 
       <div className="report-hero__grid">
         <div className="report-hero__score">
           <ScoreRing
-            score={taggedRate}
-            label="词库映射"
-            unit="%"
-            ariaLabel={`七维标签映射覆盖 ${taggedRate}%`}
+            score={ringScore}
+            label={ringLabel}
+            unit={ringUnit}
+            ariaLabel={hasWorkbenchScore ? `综合达成度 ${workbenchScore} 分，按作者自设目标计算` : `七维标签映射覆盖 ${taggedRate}%`}
           />
           <p className="report-hero__score-cap">
-            已映射 {fmtInt(mappedHits)} / {fmtInt(hitCount)} 处 · 只展示可复算的映射结果
+            {ringNote}
           </p>
         </div>
         <div className="report-hero__verdict">
           <div className="report-hero__badge-row">
             <Badge tone="info" dot size="md">
-              七维词库报告 · Taxonomy 2.0
+              作者工作台对照 · Taxonomy 2.0
             </Badge>
             <span className="report-hero__badge-sep" aria-hidden="true" />
-            <span className="report-hero__verdict-en">SEVEN-DIMENSION LEXICON</span>
+            <span className="report-hero__verdict-en">YOUR SCALE, YOUR EXPECTATIONS</span>
           </div>
           <h2 className="report-hero__headline" id="report-hero-title">
-            {data.facets ? '从七维词库看这一章' : '这份报告还没有七维快照'}
+            {data.facets ? (workbench ? (hasWorkbenchScore ? workbenchHeadline : '尚未设定可计分目标') : '从七维词库看这一章') : '这份报告还没有七维快照'}
           </h2>
           <p className="report-hero__summary">
             {data.facets
-              ? `本篇共 ${fmtInt(data.stats.wordCount)} 字、${fmtInt(data.stats.paragraphCount)} 段。七维词库命中 ${fmtInt(hitCount)} 次，涉及 ${fmtInt(facetSummary?.uniqueWords ?? 0)} 个不同词；已标定极性 ${fmtInt(ratedCount)} 处，未标注 ${fmtInt(unratedCount)} 处（不按 0 计，均值为 ${polarityAverage}）。不再用旧七库、旧五级或综合得分给作品下结论。`
-              : '旧版报告没有保存七维标签、极性与画像。请回到审校台重新审校；旧七库、旧五级与旧评分不会在这里继续展示。'}
+              ? workbench
+                ? `本篇共 ${fmtInt(data.stats.wordCount)} 字、${fmtInt(data.stats.paragraphCount)} 段。七维词库命中 ${fmtInt(hitCount)} 次，涉及 ${fmtInt(facetSummary?.uniqueWords ?? 0)} 个不同词；已标定极性 ${fmtInt(ratedCount)} 处，未标注 ${fmtInt(unratedCount)} 处（不按 0 计，均值为 ${polarityAverage}）。综合达成度对照的是你在工作台设定的目标：${workbench.summary}`
+                : `本篇共 ${fmtInt(data.stats.wordCount)} 字、${fmtInt(data.stats.paragraphCount)} 段。七维词库命中 ${fmtInt(hitCount)} 次，涉及 ${fmtInt(facetSummary?.uniqueWords ?? 0)} 个不同词；已标定极性 ${fmtInt(ratedCount)} 处，未标注 ${fmtInt(unratedCount)} 处（不按 0 计，均值为 ${polarityAverage}）。这份报告生成于作者工作台对照之前，请返回审校台重新审校以查看自设目标达成度。`
+              : '旧版报告没有保存七维标签、极性与画像，也没有按七维口径计算的工作台对照。请回到审校台重新审校；旧七库与旧五级评语不会在这里继续展示。'}
           </p>
           {highlights.length > 0 && (
             <div className="report-strengths">
@@ -6684,6 +6708,7 @@ function ReportDocument({
         />
       )}
       <ReportHero data={data} />
+      <WorkbenchReportSection data={data} />
       <LanguageSection data={data} />
       <TaxonomyReportSection data={data} onLocate={handleLocate} />
       <TextSection data={data} located={located} />

@@ -447,12 +447,12 @@ export const VIEW_META: Record<'workbench' | 'report' | 'lexicon' | 'history', {
   workbench: {
     label: '审校工作台',
     eyebrow: 'WORKBENCH · 起笔',
-    subtitle: '把这一章交给七维词库，看它实际用了哪些词、写了什么、落在哪一重基调里。只读文章，不先规定文章该怎么写。',
+    subtitle: '先定下这一章的配比、角色与场景倾向、行文规矩和句式边界，再让七维词库逐项照见实际落点。',
   },
   report: {
     label: '审校报告',
     eyebrow: 'REVIEW · 校阅',
-    subtitle: '逐项核对叙事要素，让每一处修改都有据可依。',
+    subtitle: '把七维词库的实测结果，放回你亲手定下的比例、倾向与行文规矩里逐项核对。',
   },
   lexicon: {
     label: '词库与标签',

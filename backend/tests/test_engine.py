@@ -89,6 +89,8 @@ REPORT_KEYS = {
     "meta",
     # 多维标签分析层（v1.3）：与旧七库/五级极性/评分并行，不改变旧字段与评分。
     "facets",
+    # v1.7 作者工作台（Taxonomy 2.0 / 数值极性）。
+    "workbench",
     # 4.1.0（ENG-08）：报告元信息顶层镜像（旧报告可缺省，读取方应回退 meta.version / createdAt）。
     "engineVersion",
     "generatedAt",
@@ -917,8 +919,8 @@ class EngineTestCase(unittest.TestCase):
         self.assertEqual(report["chapterLabel"], "第一章 · 潮声")
         self.assertEqual(report["articleSnapshot"], sample_article())
         self.assertEqual(report["meta"]["engine"], "zhangfa-engine")
-        self.assertEqual(report["meta"]["version"], "4.4.0")
-        self.assertEqual(report["engineVersion"], "4.4.0")
+        self.assertEqual(report["meta"]["version"], "4.5.0")
+        self.assertEqual(report["engineVersion"], "4.5.0")
         self.assertEqual(report["generatedAt"], "2026-01-02T03:04:05")
         self.assertTrue(report["meta"]["methodNote"])
         self.assertIsInstance(report["score"], int)
@@ -990,7 +992,7 @@ class EngineTestCase(unittest.TestCase):
             "语境敏感",
             "7 库 / 7 词性",
             "## 报告元信息",
-            "引擎版本（engineVersion）：4.4.0",
+            "引擎版本（engineVersion）：4.5.0",
             "生成时间（generatedAt）：2026-01-02T03:04:05",
             "## 一、作品信息",
             "## 四、待改进问题",
@@ -1648,7 +1650,7 @@ class EngineV2TestCase(unittest.TestCase):
         self.assertEqual((len(polarity["characters"]), len(polarity["scenes"])), (2, 2))
         self.assertTrue(all(g["status"] == "fail" for g in polarity["characters"] + polarity["scenes"]))
         self.assertFalse(self.v2_euro_issues(report))
-        self.assertEqual(report["meta"]["version"], "4.4.0")
+        self.assertEqual(report["meta"]["version"], "4.5.0")
 
     # -- C1 词性占比 ------------------------------------------------------------
     def test_v2_03_sentiment_three_states(self):
@@ -2479,7 +2481,7 @@ class EngineV2TestCase(unittest.TestCase):
                 "attach_adjective",
             ],
         )
-        self.assertEqual(report["meta"]["version"], "4.4.0")
+        self.assertEqual(report["meta"]["version"], "4.5.0")
         self.assertEqual(
             (report["polarityCheck"]["enabled"], report["polarityCheck"]["status"]),
             (True, "fail"),
@@ -3910,7 +3912,7 @@ class EngineV3TestCase(unittest.TestCase):
             report_id="rep_v3_md",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.4.0")
+        self.assertEqual(report["meta"]["version"], "4.5.0")
         self.assertEqual(report["meta"]["engine"], "zhangfa-engine")
         method_note = report["meta"]["methodNote"]
         for needle in (
@@ -4054,7 +4056,7 @@ class EngineV3TestCase(unittest.TestCase):
             report_id="rep_v3_demo",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.4.0")
+        self.assertEqual(report["meta"]["version"], "4.5.0")
         self.assertEqual((report["score"], report["verdict"], report["verdictLabel"]), (77, "good", "良好"))
         self.assertTrue(75 <= report["score"] < 88)
         self.assertEqual(report["stats"]["pass"], 10)
@@ -4956,7 +4958,7 @@ class EngineV4TestCase(unittest.TestCase):
             report_id="rep_v4_demo",
             created_at="2026-01-02T03:04:05",
         )
-        self.assertEqual(report["meta"]["version"], "4.4.0")
+        self.assertEqual(report["meta"]["version"], "4.5.0")
         legacy = _legacy_view(report)
         md = legacy["markdown"]
         prompt = legacy["aiPrompt"]
@@ -5040,7 +5042,7 @@ class EngineV4TestCase(unittest.TestCase):
         report = engine.analyze(
             legacy, V3_LEXICON, report_id="rep_v4_legacy", created_at="2026-01-02T03:04:05"
         )
-        self.assertEqual(report["meta"]["version"], "4.4.0")
+        self.assertEqual(report["meta"]["version"], "4.5.0")
         pc = report["polarityCheck"]
         self.assertEqual(
             [(c["name"], c["enabled"], c["target"]) for c in pc["characters"]],

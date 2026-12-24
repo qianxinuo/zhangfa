@@ -177,13 +177,13 @@ class VersionAndSceneLexiconTests(StatsConsistencyMixin, unittest.TestCase):
     """ENG-03 + 版本：引擎 4.3.0 / 词库不低于 4.3.0、场景库清退、demo 场景误报消失。"""
 
     def test_engine_and_lexicon_versions_bumped(self):
-        self.assertEqual(engine.ENGINE_VERSION, "4.4.0")
+        self.assertEqual(engine.ENGINE_VERSION, "4.5.0")
         self.assertGreaterEqual(
             tuple(int(part) for part in lexicon_seed.DEFAULT_LEXICON_VERSION.split(".")), (4, 3)
         )
         demo = _demo()
-        self.assertEqual(demo["engineVersion"], "4.4.0")
-        self.assertEqual(demo["meta"]["version"], "4.4.0")
+        self.assertEqual(demo["engineVersion"], "4.5.0")
+        self.assertEqual(demo["meta"]["version"], "4.5.0")
 
     def test_scene_library_is_cleaned_of_pronouns_and_function_words(self):
         retired = set(lexicon_seed.RETIRED_SCENE_WORDS)
@@ -595,7 +595,7 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
             "- 得分（score）：77 / 100",
             "- 判定（verdict）：良好（verdict: good）",
             "- 总评（summary）：" + demo["summary"],
-            "- 引擎版本（engineVersion）：4.4.0",
+            "- 引擎版本（engineVersion）：4.5.0",
             "- 生成时间（generatedAt）：" + CREATED_AT,
         ):
             self.assertIn(needle, prompt)
@@ -619,7 +619,7 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
         # 与报告 / Markdown 同源
         self.assertIn(demo["summary"], md)
         self.assertIn("77 分 · 良好", md)
-        self.assertIn("引擎 zhangfa-engine v4.4.0", md)
+        self.assertIn("引擎 zhangfa-engine v4.5.0", md)
         self.assertIn("审校时间 " + CREATED_AT, md)
         self.assertIn(demo["summary"], prompt)
         self.assertNotIn("说话人清晰", prompt)
