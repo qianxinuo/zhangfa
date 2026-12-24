@@ -11,7 +11,9 @@
 
 > 文章千古事，得失寸心知。 —— 杜甫《偶题》
 
-**当前版本**：应用 `1.7.2` · 引擎 `4.5.0` · 分类学 `2.0.0` · facets schema `2.0.0` · 内置词库 `4.4.0`（3,105 条 + 32 条本项目编辑词，不改词库）· 数据格式 `v1`。v1.7.2 修复“同一份报告、历史卡 52 / 报告页 97”的公开分数口径错位：历史摘要、历史卡、档案总览、报告页与导出只读**作者目标达成度**，顶层 `score / verdict / verdictLabel / issues` 与 `report.workbench` 同源；旧质量分只退到 `legacyAudit`，引擎 `4.5.0`、词库 `4.4.0` 与工作台公式未改。v1.7.1 重写内置示例《雾港来信》并校准示例的作者自设目标：默认审校 **97 / 100「贴近预期」**，22 个启用子规则中 21 达标、1 偏差提醒、0 未达标。v1.7.0 在 [Taxonomy 2.0 七维本体](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md) 上恢复作者工作台：配比、角色与场景倾向、句式与重复约束、自由开关与百分比改为从七维标签投影、由作者自己定目标；报告与 AI 提示词同步恢复对应约束。工作台口径见 [v1.7.0 报告](docs/V1.7.0_WORKBENCH_REPORT.md)，示例重写见 [v1.7.1 报告](docs/V1.7.1_SAMPLE_REWRITE_REPORT.md)，本轮修复见 [v1.7.2 分数口径一致性报告](docs/V1.7.2_SCORE_CONSISTENCY_REPORT.md)。v1.6.0 的七维重建仍是**本体迁移初标**的可运行基线，不宣称已满足重建需求书全部逐词语义验收，详见 [v1.6.0 报告](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md)；工作台入口不再采用 v1.6.0 的“只读稿纸”方向。历史：v1.5.0 的 102 条词库补位见 [v1.5.0 报告](docs/V1.5.0_LEXICON_REPORT.md)，v1.4.0 的 450 条增补见 [v1.4.0 报告](docs/V1.4.0_LEXICON_REPORT.md)，其余见 [文档与约定](#文档与约定)。
+**当前版本**：应用 `1.7.2` · 引擎 `4.5.0` · 分类学 `2.0.0` · 内置词库 `4.4.0`（3,105 条 + 32 条本项目编辑词）。
+
+**更新公告**：请见 [GitHub Releases](https://github.com/qianxinuo/zhangfa/releases)。每个版本的变更摘要、验证范围与 Windows 发布包都集中发布在那里；当前最新为 [v1.7.2 · 修复历史卡与报告分数不一致](https://github.com/qianxinuo/zhangfa/releases/tag/v1.7.2)。逐版技术报告与口径见[文档与约定](#文档与约定)。
 
 ![章法七维作者工作台](docs/screenshots/v1.7.2-workbench-1480.png)
 
