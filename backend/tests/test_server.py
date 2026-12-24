@@ -594,7 +594,7 @@ class ServerTestCase(unittest.TestCase):
         names = {c["name"] for c in project["characters"]}
         self.assertTrue({"林夏", "周予"} <= names)
         self.assertRegex(project["updatedAt"], r"[+-]\d{2}:\d{2}$")
-        self.assertEqual(project["polarityRequirement"], DEFAULT_POLARITY_REQUIREMENT)
+        self.assertEqual(project["polarityRequirement"], samples.SAMPLE_POLARITY_REQUIREMENT)
         self.assertEqual(project["sentenceDiversity"], DEFAULT_SENTENCE_DIVERSITY)
         self.assertEqual(
             project["polarityRequirement"]["character"],
@@ -602,7 +602,7 @@ class ServerTestCase(unittest.TestCase):
         )
         self.assertEqual(
             project["polarityRequirement"]["scene"],
-            {"enabled": True, "targets": {"positive": 20, "neutral": 20, "negative": 60}},
+            samples.SAMPLE_POLARITY_REQUIREMENT["scene"],
         )
         self.assertEqual(
             project["sentenceDiversity"], {"enabled": True, "windowSize": 5, "maxRepeat": 2}
@@ -639,7 +639,7 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(state["version"], 1)
         self.assertEqual(state["lexiconSeedVersion"], DEFAULT_LEXICON_VERSION)
         self.assertEqual(state["project"]["title"], default_project["title"])
-        self.assertEqual(state["project"]["polarityRequirement"], DEFAULT_POLARITY_REQUIREMENT)
+        self.assertEqual(state["project"]["polarityRequirement"], samples.SAMPLE_POLARITY_REQUIREMENT)
         self.assertEqual(state["project"]["sentenceDiversity"], DEFAULT_SENTENCE_DIVERSITY)
         self.assertEqual(len(state["lexicon"]), len(lexicon))
         self.assertEqual(state["reports"], [])
@@ -2198,109 +2198,68 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(old_detail["report"]["informal"]["status"], "allowed")
 
     def test_v3_default_demo_report(self):
-        """默认 demo（v4.2 词库 2553 条）：77 分 / good；词性占比 / 倾向 / 句式多样性未达标，单类词频占比通过。"""
+        """默认示例（重写后）：新版工作台达成度 97 / 贴近预期；旧质量分逐项计算但不代替作者目标。"""
         boot, _ = self.call("GET", "/api/bootstrap")
         project = boot["project"]
-        self.assertEqual(project["sentimentRequirement"]["enabled"], dict(DEFAULT_SENTIMENT_ENABLED))
-        self.assertEqual(project["sentimentRequirement"]["targets"], dict(DEFAULT_SENTIMENT_TARGETS))
+        self.assertEqual(project["sentimentRequirement"], samples.SAMPLE_SENTIMENT_REQUIREMENT)
         self.assertEqual(project["repetition"], dict(DEFAULT_REPETITION))
-        self.assertEqual(project["polarityRequirement"], DEFAULT_POLARITY_REQUIREMENT)
-        self.assertEqual(project["sentenceDiversity"], DEFAULT_SENTENCE_DIVERSITY)
+        self.assertEqual(project["polarityRequirement"], samples.SAMPLE_POLARITY_REQUIREMENT)
+        self.assertEqual(project["sentenceDiversity"], dict(DEFAULT_SENTENCE_DIVERSITY))
         self.assertIs(project["rules"]["allowInformal"], False)
-
         data, _ = self.call("POST", "/api/check", {"project": project})
         report = data["report"]
         self.assertEqual(report["meta"]["version"], ENGINE_VERSION)
-        self.assertEqual(report["score"], 77)
-        self.assertEqual(report["verdict"], "good")
-        self.assertEqual(report["verdictLabel"], "良好")
-        self.assertEqual(
-            {key: report["stats"][key] for key in ("pass", "warn", "fail")},
-            {"pass": 10, "warn": 3, "fail": 3},
-        )
+        self.assertEqual((report["wordCount"], report["paragraphCount"]), (1450, 19))
+        self.assertEqual((report["score"], report["verdict"], report["verdictLabel"]), (52, "off_track", "未达标"))
+        self.assertEqual({k: report["stats"][k] for k in ("pass", "warn", "fail")}, {"pass": 6, "warn": 4, "fail": 6})
+        self.assertEqual(len(report["issues"]), 16)
         self.assertEqual(
             [(item["key"], item["status"], item["enabled"]) for item in report["languageChecks"]],
             [
                 ("sentiment_share", "fail", True),
-                ("word_repeat_share", "pass", True),
+                ("word_repeat_share", "warn", True),
                 ("word_repeat_count", "pass", True),
-                ("europeanized", "pass", True),
+                ("europeanized", "warn", True),
                 ("polarity", "fail", True),
-                ("sentence_diversity", "fail", True),
+                ("sentence_diversity", "pass", True),
             ],
         )
         self.assertEqual(report["sentimentCheck"]["status"], "fail")
         self.assertEqual(
-            [(row["key"], row["actual"], row["target"]) for row in report["sentimentCheck"]["rows"]],
-            [("positive", 12, 25), ("neutral", 79, 55), ("negative", 9, 20)],
+            [(r["key"], r["actual"], r["target"], r["status"]) for r in report["sentimentCheck"]["rows"]],
+            [("positive", 5, 20, "fail"), ("neutral", 82, 50, "fail"), ("negative", 13, 30, "fail")],
         )
-        self.assertEqual(report["europeanized"]["total"], 0)
-        self.assertEqual(report["europeanized"]["highTotal"], 0)
-        self.assertIs(report["europeanized"]["penalized"], False)
-        self.assertEqual(report["europeanized"]["status"], "pass")
+        self.assertEqual((report["europeanized"]["total"], report["europeanized"]["highTotal"]), (1, 1))
+        self.assertIs(report["europeanized"]["penalized"], True)
+        self.assertEqual(report["europeanized"]["status"], "warn")
         self.assertEqual(report["informal"]["status"], "strict")
-
+        self.assertEqual({f["key"]: f["count"] for f in report["informal"]["features"]}, {"modal_particles": 1, "filler_words": 2, "ellipsis_dash": 0})
         polarity = report["polarityCheck"]
         self.assertIs(polarity["enabled"], True)
         self.assertEqual(polarity["status"], "fail")
         self.assertEqual([c["name"] for c in polarity["characters"]], ["林夏", "周予"])
         self.assertEqual([c["status"] for c in polarity["characters"]], ["fail", "fail"])
-        self.assertEqual(
-            [c["actual"] for c in polarity["characters"]],
-            [
-                {"positive": 9, "neutral": 71, "negative": 20},
-                {"positive": 20, "neutral": 77, "negative": 3},
-            ],
-        )
-        self.assertEqual([s["name"] for s in polarity["scenes"]], ["场景 1", "场景 2"])
-        self.assertEqual([s["status"] for s in polarity["scenes"]], ["fail", "fail"])
-
+        self.assertEqual([c["actual"] for c in polarity["characters"]], [
+            {"positive": 6, "neutral": 72, "negative": 22}, {"positive": 10, "neutral": 60, "negative": 30},
+        ])
+        self.assertEqual([s["name"] for s in polarity["scenes"]], ["场景 1", "场景 2", "场景 3"])
+        self.assertEqual([s["status"] for s in polarity["scenes"]], ["fail", "fail", "fail"])
         diversity = report["sentenceDiversity"]
-        self.assertIs(diversity["enabled"], True)
-        self.assertEqual(diversity["status"], "fail")
-        self.assertEqual(diversity["windowSize"], 5)
-        self.assertEqual(diversity["maxRepeat"], 2)
-        self.assertEqual(diversity["totalLines"], 13)
-        # v4：9 条 pattern 违规 + 11 条句首锚点（opening）违规 = 20 条；pattern 在前、opening 在后
-        self.assertEqual(len(diversity["violations"]), 20)
-        self.assertEqual(len(diversity["patternViolations"]), 9)
-        self.assertEqual(len(diversity["openingViolations"]), 11)
-        self.assertEqual(
-            [v["kind"] for v in diversity["violations"]],
-            ["pattern"] * 9 + ["opening"] * 11,
-        )
-        for item in diversity["violations"]:
-            self.assertGreater(item["count"], item["limit"])
-            self.assertEqual(item["limit"], 2)
-        for item in diversity["openingViolations"]:
-            self.assertEqual(item["kind"], "opening")
-            self.assertEqual(item["patternKey"], "opening|person")
-            self.assertEqual(item["anchor"], "person")
-            self.assertEqual(item["anchorLabel"], "人物/代词开头")
-            self.assertEqual(item["windowSize"], 5)
-            self.assertIn("段", item["detail"])
-            self.assertIn("人物名/人称代词开头", item["detail"])
-            self.assertEqual(item["lineIndexes"], item["paragraphIndexes"])
-        self.assertEqual(diversity["totalParagraphs"], 16)
-        self.assertEqual(diversity["personOpeningCount"], 12)
-        self.assertEqual(
-            [(s["key"], s["label"], s["count"]) for s in diversity["openingStats"]],
-            [
-                ("character", "人物名开头", 12),
-                ("pronoun", "人称代词开头", 0),
-                ("quoted", "引号开头", 1),
-                ("other", "其他开头", 3),
-            ],
-        )
-        self.assertEqual(diversity["openingStats"][0]["paragraphIndexes"], [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15])
+        self.assertEqual((diversity["enabled"], diversity["status"], diversity["windowSize"], diversity["maxRepeat"]), (True, "pass", 5, 2))
+        self.assertEqual((diversity["totalLines"], diversity["patternCount"], diversity["totalParagraphs"], diversity["personOpeningCount"]), (15, 5, 19, 2))
+        self.assertEqual(diversity["violations"], [])
+        self.assertEqual([(s["key"], s["count"]) for s in diversity["openingStats"]], [("character", 0), ("pronoun", 2), ("quoted", 8), ("other", 9)])
+        self.assertEqual([s["paragraphIndexes"] for s in diversity["openingStats"]], [[], [4, 5], [3, 6, 7, 10, 11, 13, 15, 16], [0, 1, 2, 8, 9, 12, 14, 17, 18]])
         self.assertIn("句首锚点", diversity["detail"])
-
-        warn_keys = {item["key"] for item in report["ruleChecks"] if item["status"] == "warn"}
-        self.assertEqual(warn_keys, {"name_tag", "attach_action", "attach_adjective"})
-        self.assertEqual({item["key"] for item in report["ruleChecks"] if item["status"] == "fail"}, set())
+        rules = {r["key"]: r["status"] for r in report["ruleChecks"]}
+        self.assertEqual(rules, {"name_tag": "fail", "attach_action": "fail", "attach_adjective": "fail"})
         issue_codes = {item["code"] for item in report["issues"]}
-        for code in ("sentiment_share", "polarity_character", "polarity_scene", "sentence_diversity"):
+        for code in ("share_narration_high", "sentiment_share", "polarity_character", "polarity_scene", "europeanized_de_chain"):
             self.assertIn(code, issue_codes)
+        self.assertNotIn("sentence_diversity", issue_codes)
+        self.assertEqual((report["workbench"]["score"], report["workbench"]["verdict"]), (97, "good"))
+        self.assertEqual(report["workbench"]["enabledRuleCount"], 22)
+        self.assertEqual((report["workbench"]["passCount"], report["workbench"]["warnCount"], report["workbench"]["failCount"]), (21, 1, 0))
 
     def test_v2_legacy_check_request_gets_defaults(self):
         """POST /api/check 收到缺 v2 字段的项目：按默认补齐后再审校，报告包含 v2 段。"""

@@ -78,42 +78,37 @@ class Eng09HitWordCharsTests(unittest.TestCase):
     def test_demo_hit_word_chars_exact_and_consistent_with_shares_prompt_markdown(self):
         demo = _demo()
         hit = demo["hitWordChars"]
-        self.assertEqual(
-            hit,
-            {"dialogue": 45, "narration": 12, "action": 66, "modality": 50, "scene": 45, "total": 218},
-        )
+        self.assertEqual(hit, {"dialogue": 64, "narration": 12, "action": 37, "modality": 22, "scene": 71, "total": 206})
         self.assertEqual(sum(hit[k] for k in engine.ELEMENT_KEYS), hit["total"])
         shares = {s["key"]: s for s in demo["shares"]}
         self.assertEqual({k: shares[k]["hitWordChars"] for k in engine.ELEMENT_KEYS}, {k: hit[k] for k in engine.ELEMENT_KEYS})
         self.assertEqual(
             {k: shares[k]["matchedChars"] for k in engine.ELEMENT_KEYS},
-            {"dialogue": 582, "narration": 136, "action": 175, "modality": 73, "scene": 111},
+            {"dialogue": 816, "narration": 334, "action": 82, "modality": 51, "scene": 167},
         )
         for key in engine.ELEMENT_KEYS:
             self.assertLessEqual(shares[key]["hitWordChars"], shares[key]["matchedChars"], key)
-        # 归属区覆盖字数合计 1077；词库命中 106 处、真实命中字数 218 —— 三个口径互不冒充。
-        self.assertEqual(sum(s["matchedChars"] for s in demo["shares"] if s["enabled"]), 1077)
-        self.assertEqual(demo["stats"]["totalHits"], 106)
+        # 归属区覆盖字数合计 1450；词库命中 98 处、按字符去重 206 —— 三个口径互不冒充。
+        self.assertEqual(sum(s["matchedChars"] for s in demo["shares"] if s["enabled"]), 1450)
+        self.assertEqual(demo["stats"]["totalHits"], 98)
         self.assertNotEqual(hit["total"], demo["stats"]["totalHits"])
-        # prompt：覆盖字数与真实命中字数分两行并列。
         legacy = _legacy(demo)
         prompt = legacy["aiPrompt"]
         self.assertIn(
-            "- 要素归属区覆盖字数（配比归一用）：对话 582、旁白 136、动作描写 175、情态描写 73、场景描写 111（合计 1077）",
+            "- 要素归属区覆盖字数（配比归一用）：对话 816、旁白 334、动作描写 82、情态描写 51、场景描写 167（合计 1450）",
             prompt,
         )
         self.assertIn(
-            "- 词库真实命中字数（spans.marks 按字符去重）：对话 45、旁白 12、动作描写 66、情态描写 50、场景描写 45（合计 218）",
+            "- 词库真实命中字数（spans.marks 按字符去重）：对话 64、旁白 12、动作描写 37、情态描写 22、场景描写 71（合计 206）",
             prompt,
         )
-        # markdown：要素配比表新增「词库命中字数」列，与 hitWordChars 同源。
         md = legacy["markdown"]
         self.assertIn("| 要素 | 目标 | 实测 | 偏差 | 归属区覆盖字数 | 词库命中字数 | 判定 | 说明 |", md)
-        self.assertIn("| 对话 | 55% | 54% | -1pp | 582 | 45 | 通过 | 目标 55% · 实测 54% |", md)
-        self.assertIn("| 旁白 | 15% | 13% | -2pp | 136 | 12 | 通过 | 目标 15% · 实测 13% |", md)
-        self.assertIn("| 动作描写 | 15% | 16% | +1pp | 175 | 66 | 通过 | 目标 15% · 实测 16% |", md)
-        self.assertIn("| 情态描写 | 6% | 7% | +1pp | 73 | 50 | 通过 | 目标 6% · 实测 7% |", md)
-        self.assertIn("| 场景描写 | 9% | 10% | +1pp | 111 | 45 | 通过 | 目标 9% · 实测 10% |", md)
+        self.assertIn("| 对话 | 55% | 56% | +1pp | 816 | 64 | 通过 | 目标 55% · 实测 56% |", md)
+        self.assertIn("| 旁白 | 10% | 23% | +13pp | 334 | 12 | 未通过 | 目标 10% · 实测 23% · 偏差 +13pp |", md)
+        self.assertIn("| 动作描写 | 15% | 6% | -9pp | 82 | 37 | 提醒 | 目标 15% · 实测 6% · 偏差 -9pp |", md)
+        self.assertIn("| 情态描写 | 10% | 4% | -6pp | 51 | 22 | 提醒 | 目标 10% · 实测 4% · 偏差 -6pp |", md)
+        self.assertIn("| 场景描写 | 10% | 11% | +1pp | 167 | 71 | 通过 | 目标 10% · 实测 11% |", md)
         self.assertIn("「词库命中字数」为 spans.marks 按字符去重的真实命中字数。", md)
 
     def test_cross_category_same_word_dedupes_chars_but_hits_count_per_category(self):
@@ -152,11 +147,11 @@ class Eng09HitWordCharsTests(unittest.TestCase):
         self.assertEqual(engine._report_hit_word_chars(stripped), demo["hitWordChars"])
         prompt = engine.build_ai_prompt(stripped)
         self.assertIn(
-            "- 词库真实命中字数（spans.marks 按字符去重）：对话 45、旁白 12、动作描写 66、情态描写 50、场景描写 45（合计 218）",
+            "- 词库真实命中字数（spans.marks 按字符去重）：对话 64、旁白 12、动作描写 37、情态描写 22、场景描写 71（合计 206）",
             prompt,
         )
         md = engine.build_markdown(stripped)
-        self.assertIn("| 对话 | 55% | 54% | -1pp | 582 | 45 | 通过 |", md)
+        self.assertIn("| 对话 | 55% | 56% | +1pp | 816 | 64 | 通过 |", md)
         # 2) 只有 shares[*].hitWordChars → 从 shares 回退。
         shares_only = _fresh(demo)
         shares_only["facets"] = None
@@ -169,13 +164,10 @@ class Eng09HitWordCharsTests(unittest.TestCase):
             share.pop("hitWordChars", None)
         self.assertIsNone(engine._report_hit_word_chars(old))
         old_prompt = engine.build_ai_prompt(old)
-        self.assertIn(
-            "旧报告未提供 spans.marks，无法重算（上列覆盖字数仅用于配比归一，不等于命中字数）",
-            old_prompt,
-        )
+        self.assertIn("旧报告未提供 spans.marks，无法重算（上列覆盖字数仅用于配比归一，不等于命中字数）", old_prompt)
         old_md = engine.build_markdown(old)
         self.assertIn("本报告未提供命中明细，无法重算。", old_md)
-        self.assertIn("| 对话 | 55% | 54% | -1pp | 582 | — | 通过 |", old_md)
+        self.assertIn("| 对话 | 55% | 56% | +1pp | 816 | — | 通过 |", old_md)
         self.assertIsNone(engine._report_hit_word_chars({}))
 
 
@@ -185,55 +177,28 @@ class Eng10SentenceDiversityMergeTests(unittest.TestCase):
     def test_demo_detection_kept_but_issues_merged_per_pattern(self):
         demo = _demo()
         sd = demo["sentenceDiversity"]
-        # 逐窗明细一条不少：pattern 9 窗 + opening 11 窗 = 20 条 violations。
-        self.assertEqual(len(sd["patternViolations"]), 9)
-        self.assertEqual(len(sd["openingViolations"]), 11)
-        self.assertEqual(len(sd["violations"]), 20)
-        self.assertEqual(
-            [
-                (g["patternLabel"], g["windowCount"], g["lineCount"], g["maxCount"], g["firstIndex"], g["lastIndex"])
-                for g in sd["patternGroups"]
-            ],
-            [("名前 · 动作/神态+形容词式", 9, 12, 5, 0, 12)],
-        )
-        self.assertEqual(
-            [
-                (g["patternLabel"], g["windowCount"], g["lineCount"], g["maxCount"], g["firstIndex"], g["lastIndex"])
-                for g in sd["openingGroups"]
-            ],
-            [("人物/代词开头式", 11, 15, 5, 1, 15)],
-        )
+        # 新示例的 15 句对白 5 种句式均匀分布，19 段仅 2 段以人物/代词开头：逐窗检测为零违规。
+        self.assertEqual(sd["status"], "pass")
+        self.assertEqual(sd["totalLines"], 15)
+        self.assertEqual(sd["patternCount"], 5)
+        self.assertEqual(sd["totalParagraphs"], 19)
+        self.assertEqual(sd["personOpeningCount"], 2)
+        self.assertEqual(sd["patternViolations"], [])
+        self.assertEqual(sd["openingViolations"], [])
+        self.assertEqual(sd["violations"], [])
+        self.assertEqual(sd["patternGroups"], [])
+        self.assertEqual(sd["openingGroups"], [])
         self.assertEqual(
             sd["detail"],
-            "共 13 句对白、2 种句式；5 句滑窗内同一句式超过 2 次，命中 9 个违规窗口，合并为 1 条问题（详见 issues，最多列 3 条）；"
-            "句首锚点：12/16 段以人物名或人称代词开头；5 段窗口内人物/代词开头超过 2 次，命中 11 个违规窗口，合并为 1 条问题。",
+            "共 15 句对白、5 种句式；5 句窗口内同一句式均不超过 2 次；句首锚点：2/19 段以人物名或人称代词开头；5 段窗口内人物/代词开头均不超过 2 次。",
         )
-        issues = [i for i in demo["issues"] if i["code"] == "sentence_diversity"]
-        self.assertEqual(len(issues), 2)
-        self.assertEqual(
-            [i["title"] for i in issues],
-            [
-                "句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 9 个窗口 / 涉及 12 句）",
-                "句式多样性不足：「人物/代词开头式」在 5 段内出现 5 次（命中 11 个窗口 / 涉及 15 段）",
-            ],
-        )
-        self.assertEqual([(i["windowCount"], i["lineCount"]) for i in issues], [(9, 12), (11, 15)])
-        self.assertEqual([i["paragraphIndex"] for i in issues], [2, 1])
-        self.assertEqual([("start" in i, "end" in i) for i in issues], [(True, True), (False, False)])
-        self.assertEqual([i["severity"] for i in issues], ["warning", "warning"])
-        self.assertTrue(issues[0]["detail"].startswith("第 1–5 句（5 句窗口）中「名前 · 动作/神态+形容词式」出现 5 次，超过上限 2 次。"))
-        self.assertIn("共命中 9 个违规窗口，涉及第 1–12 句对白，单窗最多重复 5 次。", issues[0]["detail"])
-        self.assertIn("逐窗：第 1–5 句（5 次）、第 2–6 句（5 次）", issues[0]["detail"])
-        self.assertTrue(issues[1]["detail"].startswith("第 2–6 段（5 段窗口）中人物名/人称代词开头出现 3 次，超过上限 2 次。"))
-        self.assertIn("共命中 11 个违规窗口，涉及第 2–16 段，单窗最多出现 5 次。", issues[1]["detail"])
-        # 同源：prompt / markdown 使用合并后的 title 与 detail，不再出现按窗口重复的旧标题。
+        self.assertFalse([i for i in demo["issues"] if i["code"] == "sentence_diversity"])
         legacy = _legacy(demo)
-        prompt = legacy["aiPrompt"]
-        md = legacy["markdown"]
-        self.assertIn("命中 9 个违规窗口，合并为 1 条问题", prompt)
-        self.assertIn("命中 11 个违规窗口，合并为 1 条问题", md)
-        self.assertIn("### 8. 句式多样性不足：「名前 · 动作/神态+形容词式」在 5 句内重复 5 次（命中 9 个窗口 / 涉及 12 句）", md)
-        self.assertNotIn("在 5 句内重复 5 次\n", prompt)
+        prompt, md = legacy["aiPrompt"], legacy["markdown"]
+        self.assertIn("5 句窗口内同一句式均不超过 2 次", prompt)
+        self.assertIn("未发现窗口内同一句式过度重复。", md)
+        self.assertIn("未发现人物名/人称代词开头过度集中（quoted 与 other 开头不计入）。", md)
+        self.assertNotIn("句式多样性不足：", md)
 
     def test_two_patterns_grouped_separately_and_issue_limit_keeps_both_kinds(self):
         # 单元级：k1 / k2 交替 6 句 → 窗口 0–4 命中 k1（3 次）、窗口 1–5 命中 k2（3 次），各成一组。
@@ -383,24 +348,21 @@ class Doc02ExcerptAndCandidatesTests(unittest.TestCase):
         features = {f["key"]: f for f in demo["informal"]["features"]}
         modal = features["modal_particles"]["examples"]
         filler = features["filler_words"]["examples"]
-        self.assertEqual(modal, ["“嗯，回来了。船晚点了，让你等了这么久。码头的雾…”"])
-        self.assertEqual(filler, ["三年前，周予就是从这里坐船走的。"])
-        # 旧版按 26 字硬截会停在「…让你等了这么」或「码头的」半句上；现在整段引号闭合，缺省部分用省略号。
-        self.assertTrue(modal[0].startswith("“") and modal[0].endswith("”"))
-        self.assertIn("码头的雾…”", modal[0])
-        self.assertNotIn("让你等了这么”", modal[0])
-        for feature in demo["informal"]["features"]:
-            for example in feature["examples"]:
-                if example.startswith("“"):
-                    self.assertTrue(example.endswith("”"), example)
-                else:
-                    self.assertTrue(example.endswith(("。", "！", "？")), example)
-        # prompt / markdown 与报告同源，示例不再截半句。
+        self.assertEqual(len(modal), 1)
+        self.assertEqual(len(filler), 2)
+        self.assertIn("呢", modal[0])
+        for example in modal + filler:
+            if example.startswith("“"):
+                self.assertTrue(example.endswith("”"), example)
+            else:
+                self.assertTrue(example.endswith(("。", "！", "？")), example)
         legacy = _legacy(demo)
-        self.assertIn("例：「“嗯，回来了。船晚点了，让你等了这么久。码头的雾…”」", legacy["aiPrompt"])
-        self.assertIn("例：「三年前，周予就是从这里坐船走的。」", legacy["aiPrompt"])
-        self.assertIn("| 语气词 / 句末助词 | 1 | 「“嗯，回来了。船晚点了，让你等了这么久。码头的雾…”」 |", legacy["markdown"])
-        self.assertIn("| 口头禅 / 填充语 | 1 | 「三年前，周予就是从这里坐船走的。」 |", legacy["markdown"])
+        md, prompt = legacy["markdown"], legacy["aiPrompt"]
+        # 第一项以「例：」开头，后续项在同一行以「；」连接；逐项断言完整示例均在导出中。
+        for example in modal + filler:
+            self.assertIn(f"「{example}」", prompt)
+        self.assertIn(f"| 语气词 / 句末助词 | 1 | 「{modal[0]}」 |", md)
+        self.assertIn("| 口头禅 / 填充语 | 2 |", md)
 
     def test_sentence_excerpt_helper_respects_sentence_clause_and_quote_boundaries(self):
         # 整句不超过 26 字：原样返回整句。

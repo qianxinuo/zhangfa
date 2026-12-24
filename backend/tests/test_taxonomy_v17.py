@@ -75,13 +75,13 @@ class TaxonomyWorkbenchTests(unittest.TestCase):
 
     def test_author_target_changes_the_score(self):
         p = copy.deepcopy(self.base_project)
-        baseline = self.workbench["globalPolarity"]["rows"]
-        p["sentimentRequirement"]["targets"] = {row["key"]: row["actual"] for row in baseline}
+        baseline = self.workbench["composition"]["rows"]
+        p["shares"] = {row["key"]: row["actual"] for row in baseline}
         report = self.analyze(project=p)
-        gp = report["workbench"]["globalPolarity"]
-        self.assertEqual(gp["score"], 100)
-        self.assertEqual([row["diff"] for row in gp["rows"]], [0, 0, 0])
-        self.assertTrue(all(row["status"] == "pass" for row in gp["rows"]))
+        composition = report["workbench"]["composition"]
+        self.assertEqual(composition["score"], 100)
+        self.assertEqual([row["diff"] for row in composition["rows"]], [0, 0, 0, 0, 0])
+        self.assertTrue(all(row["status"] == "pass" for row in composition["rows"]))
         self.assertGreater(report["workbench"]["score"], self.workbench["score"])
 
     def test_closed_polarity_bucket_is_excluded_from_denominator(self):

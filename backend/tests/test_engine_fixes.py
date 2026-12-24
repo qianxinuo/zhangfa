@@ -234,16 +234,19 @@ class VersionAndSceneLexiconTests(StatsConsistencyMixin, unittest.TestCase):
         demo = _demo()
         self.assertStatsConsistent(demo, "demo")
         scene_tag = next(t for t in demo["tags"] if t["category"] == "scene")
-        self.assertEqual(scene_tag["hits"], 28)
+        self.assertEqual(scene_tag["hits"], 38)
         hit_words = {w["word"] for w in scene_tag["words"]}
         self.assertTrue({"灯塔", "潮声", "码头"} <= hit_words)
         self.assertEqual(hit_words & {"这么", "怎么", "这样", "什么", "我们"}, set())
 
         rep = demo["repetition"]
-        self.assertEqual(rep["share"]["status"], "pass")
+        self.assertEqual(rep["share"]["status"], "warn")
         self.assertEqual(rep["count"]["status"], "pass")
-        self.assertFalse([i["code"] for i in demo["issues"] if i["code"].startswith("word_repeat")])
-        self.assertFalse([i for i in demo["issues"] if "场景词" in i["title"] or "复用" in i["title"]])
+        # 新稿只保留一条「场景·一片」33% 的单类词频占比提醒，不再有误报代词或场景词重复。
+        repeat_issues = [i for i in demo["issues"] if i["code"].startswith("word_repeat")]
+        self.assertEqual([i["code"] for i in repeat_issues], ["word_repeat_share"])
+        self.assertIn("「一片」33%", repeat_issues[0]["title"])
+        self.assertFalse([i for i in demo["issues"] if "场景词重复" in i["title"]])
         self.assertNotIn("这么", rep["share"]["detail"])
         self.assertEqual({it["word"] for it in rep["share"]["items"]} & {"这么", "怎么", "这样", "什么", "我们"}, set())
         self.assertEqual({it["word"] for it in rep["count"]["items"]} & {"这么", "怎么", "这样", "什么", "我们"}, set())
@@ -314,13 +317,13 @@ class SpeakerAttributionTests(StatsConsistencyMixin, unittest.TestCase):
     def test_demo_speakers_and_polarity_stay_consistent(self):
         demo = _demo()
         speakers = [l["speaker"] for l in demo["dialogueLines"]]
-        self.assertEqual(speakers.count("林夏"), 6)
-        self.assertEqual(speakers.count("周予"), 6)
-        self.assertEqual(speakers.count(None), 1)
-        self.assertEqual({c["name"]: c["dialogueCount"] for c in demo["characters"]}, {"林夏": 6, "周予": 6})
-        self.assertEqual(_hits(demo, "林夏"), 34)
-        self.assertEqual(_hits(demo, "周予"), 30)
-        self.assertEqual(demo["polarityCheck"]["unattributed"], 1)
+        self.assertEqual(speakers.count("林夏"), 7)
+        self.assertEqual(speakers.count("周予"), 8)
+        self.assertEqual(speakers.count(None), 0)
+        self.assertEqual({c["name"]: c["dialogueCount"] for c in demo["characters"]}, {"林夏": 7, "周予": 8})
+        self.assertEqual(_hits(demo, "林夏"), 18)
+        self.assertEqual(_hits(demo, "周予"), 10)
+        self.assertEqual(demo["polarityCheck"]["unattributed"], 0)
 
 
 class SpeechActTests(StatsConsistencyMixin, unittest.TestCase):
@@ -527,53 +530,53 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
     def test_demo_issue_severity_counts_and_language_checks_are_consistent(self):
         demo = _demo()
         counts = self._counts(demo)
-        # 4.2.0（ENG-10）：句式多样性 3 条（2 pattern 窗口 + 1 opening 窗口）合并为 2 条（pattern 1 + opening 1）。
-        self.assertEqual((counts.get("error", 0), counts.get("warning", 0), counts.get("info", 0)), (6, 6, 0))
-        self.assertEqual(len(demo["issues"]), 12)
+        # 新示例在工作台默认目标下的快照：12 错误、4 提醒；语言校验 6 项中 2/2/2。
+        self.assertEqual((counts.get("error", 0), counts.get("warning", 0), counts.get("info", 0)), (12, 4, 0))
+        self.assertEqual(len(demo["issues"]), 16)
         lc = demo["languageChecks"]
         self.assertEqual(len(lc), 6)
-        self.assertEqual(Counter(c["status"] for c in lc), {"pass": 3, "fail": 3})
-        self.assertEqual(sum(1 for c in lc if c["status"] == "fail"), 3)
-        # 16 项 checks 的 pass/warn/fail 与各列表同源（10 pass / 3 warn / 3 fail）
-        self.assertEqual((demo["stats"]["pass"], demo["stats"]["warn"], demo["stats"]["fail"]), (10, 3, 3))
+        self.assertEqual(Counter(c["status"] for c in lc), {"pass": 2, "warn": 2, "fail": 2})
+        self.assertEqual(sum(1 for c in lc if c["status"] == "fail"), 2)
+        # stats 的 pass/warn/fail 与各列表同源（6 pass / 4 warn / 6 fail）。
+        self.assertEqual((demo["stats"]["pass"], demo["stats"]["warn"], demo["stats"]["fail"]), (6, 4, 6))
         self.assertStatsConsistent(demo, "demo")
 
     def test_demo_summary_uses_explicit_definitions(self):
         demo = _demo()
         summary = demo["summary"]
-        self.assertIn("《雾港来信》审校得分 77 分，评定为「良好」。", summary)
-        # “6 项错误、6 项提醒”= issues 按严重级计数；“语言校验 3 项未通过”= languageChecks 的 fail 数
-        self.assertIn("共发现 6 项错误、6 项提醒（共 12 项问题）", summary)
-        self.assertIn("语言校验 6 项中 3 项通过、3 项未通过", summary)
+        self.assertIn("《雾港来信》审校得分 52 分，评定为「未达标」。", summary)
+        # “12 项错误、4 项提醒”= issues 按严重级计数；“2 项未通过”= languageChecks 的 fail 数。
+        self.assertIn("共发现 12 项错误、4 项提醒（共 16 项问题）", summary)
+        self.assertIn("语言校验 6 项中 2 项通过、2 项提醒、2 项未通过", summary)
         self.assertNotIn("6 项未通过", summary)
         self.assertNotIn("共发现 6 项未通过", summary)
-        self.assertEqual(demo["score"], 77)
-        self.assertEqual(demo["verdict"], "good")
-        self.assertEqual(demo["verdictLabel"], "良好")
-        # 建议与问题数据一致：优先处理项对应 score 的最低分项（正面词占比）
-        self.assertIn("请优先处理「词性占比偏离：正面词 12%（目标 25%）」", summary)
-        self.assertTrue(demo["suggestions"][0].startswith("若正面情绪偏少"))
+        self.assertEqual(demo["score"], 52)
+        self.assertEqual(demo["verdict"], "off_track")
+        self.assertEqual(demo["verdictLabel"], "未达标")
+        # 建议与问题数据一致：优先处理偏差最大的旁白配比。
+        self.assertIn("请优先处理「「旁白」占比高于目标（23% / 目标 10%）」", summary)
+        self.assertTrue(demo["suggestions"][0].startswith("旁白偏多"))
         self.assertEqual(len(demo["suggestions"]), 5)
 
     def test_demo_strengths_do_not_claim_clarity_with_unattributed_speaker(self):
         demo = _demo()
         unknown = [l for l in demo["dialogueLines"] if l["speaker"] is None]
         warn_rules = [c for c in demo["ruleChecks"] if c["status"] != "pass"]
-        self.assertEqual(len(unknown), 1)
+        self.assertEqual(len(unknown), 0)
         self.assertEqual(len(warn_rules), 3)
+        self.assertEqual({c["status"] for c in warn_rules}, {"fail"})
         text = "\n".join(demo["strengths"])
         self.assertEqual(len(demo["strengths"]), 4)
         # 旧的无条件断言不得再出现
         self.assertNotIn("说话人清晰", text)
         self.assertNotIn("人物在场感强", text)
         self.assertNotIn("全部完成", text)
-        # 有证据的正向陈述：数据为 12/13 归属，strengths 必须写明“12 句已归属、1 句待补齐”
-        self.assertIn("106 处", text)
-        self.assertIn("13 句对白中 12 句说话人已归属，1 句待补齐", text)
-        self.assertIn("多数对白已具名", text)
-        self.assertIn("13 句对白中 12 句（92%）", text)
-        # 三条 warn 与 1 句未知说话人与 strengths 的保留意见一致
-        self.assertEqual(demo["polarityCheck"]["unattributed"], 1)
+        # 有证据的正向陈述：六维共命中 98 处，15 句对白全部归属。
+        self.assertIn("共 98 处", text)
+        self.assertIn("林夏 7 句、周予 8 句", text)
+        self.assertIn("15 句对白中 15 句说话人已归属", text)
+        self.assertNotIn("待补齐", text)
+        self.assertEqual(demo["polarityCheck"]["unattributed"], 0)
 
     def test_clean_dialogue_earns_speaker_clarity_strength(self):
         r = _analyze("林夏声音干涩地说：“你回来了。”\n\n周予嗓音沙哑地说：“我回来了。”")
@@ -592,8 +595,8 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
         prompt = _legacy_view(demo)["aiPrompt"]
         for needle in (
             "## 报告元信息",
-            "- 得分（score）：77 / 100",
-            "- 判定（verdict）：良好（verdict: good）",
+            "- 得分（score）：52 / 100",
+            "- 判定（verdict）：未达标（verdict: off_track）",
             "- 总评（summary）：" + demo["summary"],
             "- 引擎版本（engineVersion）：4.5.0",
             "- 生成时间（generatedAt）：" + CREATED_AT,
@@ -618,7 +621,7 @@ class SummaryStrengthsPromptTests(StatsConsistencyMixin, unittest.TestCase):
                     self.assertIn(value, prompt, "%s.%s 未进入 prompt" % (issue["id"], field))
         # 与报告 / Markdown 同源
         self.assertIn(demo["summary"], md)
-        self.assertIn("77 分 · 良好", md)
+        self.assertIn("52 分 · 未达标", md)
         self.assertIn("引擎 zhangfa-engine v4.5.0", md)
         self.assertIn("审校时间 " + CREATED_AT, md)
         self.assertIn(demo["summary"], prompt)

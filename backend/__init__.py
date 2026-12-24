@@ -8,7 +8,7 @@
 """
 
 APP_NAME = "章法"
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 
 __all__ = ["APP_NAME", "APP_VERSION", "__version__"]
 __version__ = APP_VERSION
