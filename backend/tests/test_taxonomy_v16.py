@@ -39,7 +39,7 @@ class TaxonomyCatalogTests(unittest.TestCase):
         self.assertEqual({values[c]["axis"] for c in ["trait_mixed", "trait_context_reversal", "arousal_high"]}, {"composite", "arousal"})
 
     def test_release_versions(self):
-        self.assertEqual(APP_VERSION, "1.7.1")
+        self.assertEqual(APP_VERSION, "1.7.2")
         self.assertEqual(engine.ENGINE_VERSION, "4.5.0")
         self.assertEqual(taxonomy.TAXONOMY_VERSION, "2.0.0")
         self.assertEqual(taxonomy_facets.SCHEMA_VERSION, "2.0.0")

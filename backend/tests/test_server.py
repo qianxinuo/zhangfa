@@ -871,7 +871,10 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(report["articleSnapshot"], SAMPLE_ARTICLE)
         self.assertIsInstance(report["score"], int)
         self.assertTrue(0 <= report["score"] <= 100)
-        self.assertIn(report["verdict"], {"excellent", "good", "needs_work", "off_track"})
+        self.assertIn(
+            report["verdict"],
+            {"author_aligned", "author_close", "author_apart", "author_unset"},
+        )
         self.assertTrue(has_cjk(report["verdictLabel"]))
         self.assertTrue(has_cjk(report["summary"]))
         self.assertGreater(report["wordCount"], 0)
@@ -2210,9 +2213,15 @@ class ServerTestCase(unittest.TestCase):
         report = data["report"]
         self.assertEqual(report["meta"]["version"], ENGINE_VERSION)
         self.assertEqual((report["wordCount"], report["paragraphCount"]), (1450, 19))
-        self.assertEqual((report["score"], report["verdict"], report["verdictLabel"]), (52, "off_track", "未达标"))
+        # 公开字段是作者目标达成度；旧质量分只留在 legacyAudit，不再与报告头冲突。
+        self.assertEqual((report["score"], report["verdict"], report["verdictLabel"]), (97, "author_aligned", "贴近预期"))
+        self.assertEqual(
+            (report["legacyAudit"]["score"], report["legacyAudit"]["verdict"], report["legacyAudit"]["verdictLabel"]),
+            (52, "off_track", "未达标"),
+        )
+        self.assertEqual(len(report["legacyAudit"]["issues"]), 16)
         self.assertEqual({k: report["stats"][k] for k in ("pass", "warn", "fail")}, {"pass": 6, "warn": 4, "fail": 6})
-        self.assertEqual(len(report["issues"]), 16)
+        self.assertEqual(len(report["issues"]), 4)
         self.assertEqual(
             [(item["key"], item["status"], item["enabled"]) for item in report["languageChecks"]],
             [
@@ -2254,9 +2263,18 @@ class ServerTestCase(unittest.TestCase):
         rules = {r["key"]: r["status"] for r in report["ruleChecks"]}
         self.assertEqual(rules, {"name_tag": "fail", "attach_action": "fail", "attach_adjective": "fail"})
         issue_codes = {item["code"] for item in report["issues"]}
-        for code in ("share_narration_high", "sentiment_share", "polarity_character", "polarity_scene", "europeanized_de_chain"):
-            self.assertIn(code, issue_codes)
+        legacy_issue_codes = {item["code"] for item in report["legacyAudit"]["issues"]}
+        for code in ("share_narration_high", "sentiment_share", "polarity_character", "polarity_scene"):
+            self.assertIn(code, legacy_issue_codes)
+            self.assertNotIn(code, issue_codes)
+        self.assertIn("europeanized_de_chain", issue_codes)
         self.assertNotIn("sentence_diversity", issue_codes)
+        boot, _ = self.call("GET", "/api/bootstrap")
+        summary = boot["reports"][0]
+        self.assertEqual(
+            (summary["score"], summary["verdict"], summary["verdictLabel"], summary["issueCount"]),
+            (97, "author_aligned", "贴近预期", 4),
+        )
         self.assertEqual((report["workbench"]["score"], report["workbench"]["verdict"]), (97, "good"))
         self.assertEqual(report["workbench"]["enabledRuleCount"], 22)
         self.assertEqual((report["workbench"]["passCount"], report["workbench"]["warnCount"], report["workbench"]["failCount"]), (21, 1, 0))

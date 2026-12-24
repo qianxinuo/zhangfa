@@ -3536,16 +3536,23 @@
   color: var(--gold-dark);
 }
 
-.report-picker__row-score--good {
+.report-picker__row-score--good,
+.report-picker__row-score--author_aligned {
   color: var(--sage-dark);
 }
 
-.report-picker__row-score--needs_work {
+.report-picker__row-score--needs_work,
+.report-picker__row-score--author_close {
   color: #a8742b;
 }
 
-.report-picker__row-score--off_track {
+.report-picker__row-score--off_track,
+.report-picker__row-score--author_apart {
   color: var(--cinnabar-dark);
+}
+
+.report-picker__row-score--author_unset {
+  color: var(--muted);
 }
 
 .report-picker__row-chev {

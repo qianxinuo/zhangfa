@@ -25,7 +25,7 @@ import {
 import { useApp } from '../lib/app-context';
 import type { DeleteReportsResult, ToastOptions } from '../lib/app-context';
 import { api } from '../lib/api';
-import { VERDICT_LABELS, VERDICT_TONE } from '../lib/constants';
+import { AUTHOR_VERDICTS, VERDICT_LABELS, VERDICT_TONE, isAuthorVerdict } from '../lib/constants';
 import type { Report, ReportSummary } from '../lib/types';
 import { Badge, Button, ConfirmDialog, EmptyState, IconButton } from '../components/ui';
 import { cn, formatDateTime, formatRelativeTime } from '../lib/utils';
@@ -33,8 +33,13 @@ import { cn, formatDateTime, formatRelativeTime } from '../lib/utils';
 type Verdict = Report['verdict'];
 type SortKey = 'newest' | 'oldest' | 'score-desc' | 'score-asc';
 
-const VERDICTS: Verdict[] = ['excellent', 'good', 'needs_work', 'off_track'];
-const VERDICT_ORDER: Verdict[] = ['excellent', 'good', 'needs_work', 'off_track'];
+const LEGACY_VERDICTS: Verdict[] = ['excellent', 'good', 'needs_work', 'off_track'];
+const VERDICT_ORDER: Verdict[] = [...AUTHOR_VERDICTS, ...LEGACY_VERDICTS];
+
+/** 缺失/空分数不伪装成 0 分；旧报告仍是 0–100 的有限数。 */
+function numericScore(score: number | null | undefined): number | null {
+  return typeof score === 'number' && Number.isFinite(score) ? score : null;
+}
 
 const SORT_LABELS: Record<SortKey, string> = {
   newest: '最近审校优先',
@@ -236,16 +241,16 @@ function dateParts(iso: string): { day: string; ym: string; time: string } {
   };
 }
 
-function ScoreRing({ score, verdict }: { score: number; verdict: Verdict }) {
-  const safe = Math.max(0, Math.min(100, Math.round(score)));
+function ScoreRing({ score, verdict }: { score: number | null; verdict: Verdict }) {
+  const safe = score === null ? null : Math.max(0, Math.min(100, Math.round(score)));
   const radius = 27;
   const circumference = 2 * Math.PI * radius;
-  const dash = (safe / 100) * circumference;
+  const dash = ((safe ?? 0) / 100) * circumference;
   return (
     <div
-      className={`history-score history-score--${verdict}`}
+      className={cn('history-score', `history-score--${verdict}`, safe === null && 'history-score--unset')}
       role="img"
-      aria-label={`审校得分 ${safe} 分（满分 100 分）`}
+      aria-label={safe === null ? '尚未启用可计算目标，无达成度得分' : `作者目标达成度 ${safe} 分（满分 100 分）`}
     >
       <svg viewBox="0 0 68 68" aria-hidden="true">
         <circle className="history-score__track" cx="34" cy="34" r={radius} />
@@ -257,7 +262,7 @@ function ScoreRing({ score, verdict }: { score: number; verdict: Verdict }) {
           strokeDasharray={`${dash} ${circumference}`}
         />
       </svg>
-      <span className="history-score__num">{safe}</span>
+      <span className="history-score__num">{safe === null ? '—' : safe}</span>
     </div>
   );
 }
@@ -282,6 +287,8 @@ function HistoryCard({
   const parts = dateParts(report.createdAt);
   const tone = VERDICT_TONE[report.verdict] ?? 'neutral';
   const verdictLabel = report.verdictLabel || VERDICT_LABELS[report.verdict] || '已审校';
+  const authorScore = isAuthorVerdict(report.verdict);
+  const score = numericScore(report.score);
   const title = report.title || '未命名审校';
   return (
     <article
@@ -393,8 +400,10 @@ function HistoryCard({
       </div>
 
       <div className="history-card__score-wrap">
-        <ScoreRing score={report.score} verdict={report.verdict} />
-        <span className="history-card__score-label">审校得分 / 100</span>
+        <ScoreRing score={score} verdict={report.verdict} />
+        <span className={cn('history-card__score-label', authorScore && 'history-card__score-label--author')}>
+          {authorScore ? (score === null ? '尚未启用目标' : '作者目标达成度 / 100') : '旧版审校得分 / 100'}
+        </span>
       </div>
     </article>
   );
@@ -493,18 +502,29 @@ export default function HistoryPage() {
 
   const stats = useMemo(() => {
     const total = visibleReports.length;
-    const avg = total
-      ? Math.round(visibleReports.reduce((sum, item) => sum + item.score, 0) / total)
-      : 0;
-    const counts: Record<Verdict, number> = { excellent: 0, good: 0, needs_work: 0, off_track: 0 };
+    const scored = visibleReports.map((item) => numericScore(item.score)).filter((value): value is number => value !== null);
+    const avg = scored.length
+      ? Math.round(scored.reduce((sum, value) => sum + value, 0) / scored.length)
+      : null;
+    const counts: Record<Verdict, number> = {
+      author_aligned: 0,
+      author_close: 0,
+      author_apart: 0,
+      author_unset: 0,
+      excellent: 0,
+      good: 0,
+      needs_work: 0,
+      off_track: 0,
+    };
     for (const item of visibleReports) {
       if (counts[item.verdict] !== undefined) counts[item.verdict] += 1;
     }
+    const presentVerdicts = VERDICT_ORDER.filter((value) => counts[value] > 0);
     let latest: ReportSummary | null = null;
     for (const item of visibleReports) {
       if (!latest || new Date(item.createdAt).getTime() > new Date(latest.createdAt).getTime()) latest = item;
     }
-    return { total, avg, counts, latest };
+    return { total, avg, counts, latest, presentVerdicts };
   }, [visibleReports]);
 
   const filtered = useMemo(() => {
@@ -529,9 +549,14 @@ export default function HistoryPage() {
         case 'oldest':
           return ta - tb || orderOf(b) - orderOf(a);
         case 'score-desc':
-          return b.score - a.score || tb - ta || orderOf(a) - orderOf(b);
         case 'score-asc':
-          return a.score - b.score || tb - ta || orderOf(a) - orderOf(b);
+          {
+            const sa = numericScore(a.score);
+            const sb = numericScore(b.score);
+            // 未设目标（null）没有可比较的分数，永远排在已设目标之后。
+            const order = sa === null || sb === null ? (sa === sb ? 0 : sa === null ? 1 : -1) : sa - sb;
+            return (sort === 'score-desc' ? -order : order) || tb - ta || orderOf(a) - orderOf(b);
+          }
         case 'newest':
         default:
           return tb - ta || orderOf(a) - orderOf(b);
@@ -754,7 +779,9 @@ export default function HistoryPage() {
                 {stats.latest ? (
                   <>
                     最近一次审校在 <strong>{formatDateTime(stats.latest.createdAt)}</strong>
-                    ，《{stats.latest.title}》获 {stats.latest.score} 分。
+                    ，《{stats.latest.title}》{numericScore(stats.latest.score) === null
+                      ? '尚未启用可计算目标。'
+                      : `${isAuthorVerdict(stats.latest.verdict) ? '作者目标达成度' : '旧版审校得分'} ${stats.latest.score} 分。`}
                   </>
                 ) : (
                   '还没有审校记录。'
@@ -768,18 +795,20 @@ export default function HistoryPage() {
                 平均得分
               </div>
               <div className="history-ledger__avg">
-                <span className="history-ledger__avg-num">{stats.avg}</span>
+                <span className="history-ledger__avg-num">{stats.avg === null ? '—' : stats.avg}</span>
                 <span className="history-ledger__avg-unit">/ 100</span>
               </div>
               <div className="history-ledger__avg-bar" aria-hidden="true">
-                <span style={{ width: `${stats.avg}%` }} />
+                <span style={{ width: `${stats.avg ?? 0}%` }} />
               </div>
               <p className="history-ledger__metric-note">
-                {stats.avg >= 85
-                  ? '章法已相当稳当，保持这份手感。'
-                  : stats.avg >= 70
-                    ? '骨架立住了，细节还有余地。'
-                    : '别急，先把基本盘一格格补稳。'}
+                {stats.avg === null
+                  ? '这些档案尚未启用可计算目标，不产生达成度分数。'
+                  : stats.avg >= 85
+                    ? '最近几份稿子贴近各自约定，保持这份手感。'
+                    : stats.avg >= 70
+                      ? '有些约定已经对齐，有些还可以再校准。'
+                      : '分数只量稿件与目标的距离，先挑一项来调整。'}
               </p>
             </div>
 
@@ -851,7 +880,7 @@ export default function HistoryPage() {
                 全部
                 <span className="history-filter__count">{visibleReports.length}</span>
               </button>
-              {VERDICTS.map((v) => (
+              {stats.presentVerdicts.map((v) => (
                 <button
                   key={v}
                   type="button"

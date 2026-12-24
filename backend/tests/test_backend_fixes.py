@@ -1643,8 +1643,11 @@ class NumericValidationTests(_BaseFixCase):
         self.assertEqual(data["revision"], 1)
         self.assertEqual(hdrs.get("etag"), '"1"')
         report = data["report"]
-        self.assertEqual(report["score"], 0)
+        # 新报告的公开分数来自工作台；投毒的旧顶层分数不能覆盖它，
+        # 也不应被当成新的作者目标达成度写回。
+        expected_score = report["workbench"]["score"]
         self.assertIsInstance(report["score"], int)
+        self.assertEqual(report["score"], expected_score)
         self.assertEqual(report["wordCount"], 0)
         self.assertIsInstance(report["wordCount"], int)
         self.assertEqual(
@@ -1661,13 +1664,13 @@ class NumericValidationTests(_BaseFixCase):
         self.assertNotIn("1" + "0" * 400, state_text)
         state = _strict_state(state_path)
         self.assertEqual(state["revision"], 1)
-        self.assertEqual(state["reports"][0]["score"], 0)
+        self.assertEqual(state["reports"][0]["score"], expected_score)
         self.assertEqual(state["reports"][0]["wordCount"], 0)
 
         boot, _ = self.call("GET", "/api/bootstrap")
         self.assertEqual(boot["revision"], 1)
         summary = boot["reports"][0]
-        self.assertEqual(summary["score"], 0)
+        self.assertEqual(summary["score"], expected_score)
         self.assertEqual(summary["wordCount"], 0)
         self.assertEqual(summary["issueCount"], len(report["issues"]))
 
@@ -1681,7 +1684,7 @@ class NumericValidationTests(_BaseFixCase):
         self.assertNotIn("NaN", exported_text)
         self.assertNotIn("Infinity", exported_text)
         exported_data = _strict_json_loads(exported_text)
-        self.assertEqual(exported_data["score"], 0)
+        self.assertEqual(exported_data["score"], expected_score)
         self.assertEqual(exported_data["wordCount"], 0)
         self.assertEqual(exported_data["extra"]["big"], MAX_SAFE_JSON_INT)
         self.assertIsNone(exported_data["extra"]["nan"])
@@ -1697,7 +1700,7 @@ class NumericValidationTests(_BaseFixCase):
         self.assertEqual(boot2["revision"], 1)
         self.assertEqual([r["id"] for r in boot2["reports"]], [report["id"]])
         detail2, _ = self.call("GET", f"/api/reports/{report['id']}")
-        self.assertEqual(detail2["report"]["score"], 0)
+        self.assertEqual(detail2["report"]["score"], expected_score)
         self.assertEqual(detail2["report"]["extra"], report["extra"])
 
         again, _ = self.call("POST", "/api/check", {"project": make_project(title="投毒后再审校")})

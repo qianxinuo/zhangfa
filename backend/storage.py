@@ -1632,7 +1632,74 @@ def _sanitize_loaded_report(report: dict) -> tuple[dict, bool]:
     if not isinstance(clean.get("createdAt"), str):
         clean["createdAt"] = ""
         changed = True
+    if _canonicalize_author_report(clean):
+        changed = True
     return clean, changed
+
+
+def _author_public_scoring(report: Any) -> Optional[dict]:
+    """读取新报告工作台给出的公开分数；旧报告或畸形数据返回 None。"""
+    if not isinstance(report, dict):
+        return None
+    from backend.taxonomy_workbench import public_scoring  # noqa: PLC0415
+
+    return public_scoring(report.get("workbench"))
+
+
+def _canonicalize_author_report(report: dict, public: Optional[dict] = None) -> bool:
+    """让新报告的公开字段只来自 ``workbench`` 这一个权威分数来源。
+
+    旧引擎在 ``analyze`` 末尾仍会先写旧质量分，随后才挂上 ``workbench``。
+    这里在落盘/载入/摘要边界统一投影：旧值完整退到 ``legacyAudit`` 只读留档，
+    公开的 score / verdict / verdictLabel / summary / issues 全部用作者目标
+    口径。旧报告没有 ``workbench``，不会进入这里，行为保持不变。
+    """
+    if not isinstance(report, dict):
+        return False
+    if public is None:
+        public = _author_public_scoring(report)
+    if public is None:
+        return False
+    changed = False
+
+    # 首次规范化时先留存旧质量分的原始结果（包括已退役规则的问题列表），
+    # 后续重复载入不覆盖它。
+    if "legacyAudit" not in report:
+        report["legacyAudit"] = {
+            "scoring": "legacy-quality-preliminary",
+            "score": report.get("score"),
+            "verdict": report.get("verdict"),
+            "verdictLabel": report.get("verdictLabel"),
+            "summary": report.get("summary"),
+            "issues": copy.deepcopy(report.get("issues")) if isinstance(report.get("issues"), list) else [],
+        }
+        changed = True
+
+    # 历史卡片的“待改进”数必须与报告页「问题与建议」展示的是同一份 issues：
+    # 旧七库/五级极性的退役规则只保留在 legacyAudit，不再参与公开计数。
+    try:
+        from backend import engine  # noqa: PLC0415
+
+        canonical_issues = engine._v16_issues(report)
+    except Exception:
+        canonical_issues = [
+            issue for issue in (report.get("issues") or [])
+            if isinstance(issue, dict)
+            and not re.match(
+                r"^(?:share_[a-z_]+|sentiment_share|word_repeat_(?:share|count)|polarity_character|polarity_scene)$",
+                str(issue.get("code") or ""),
+            )
+        ]
+    if report.get("issues") != canonical_issues:
+        report["issues"] = canonical_issues
+        changed = True
+
+    for key in ("score", "verdict", "verdictLabel", "summary"):
+        value = public[key]
+        if report.get(key) != value:
+            report[key] = value
+            changed = True
+    return changed
 
 
 def summarize_report(report: Any) -> dict:
@@ -1652,19 +1719,39 @@ def summarize_report(report: Any) -> dict:
     if not isinstance(created_at, str):
         created_at = ""
 
-    score = _normalize_report_score(report.get("score", 0))
-
-    verdict = report.get("verdict")
-    if not isinstance(verdict, str) or not verdict:
-        verdict = "off_track"
-    verdict_label = report.get("verdictLabel")
-    if not isinstance(verdict_label, str) or not verdict_label:
-        verdict_label = ""
+    public = _author_public_scoring(report)
+    if public is not None:
+        score = public["score"]
+        verdict = public["verdict"]
+        verdict_label = public["verdictLabel"]
+    else:
+        score = _normalize_report_score(report.get("score", 0))
+        verdict = report.get("verdict")
+        if not isinstance(verdict, str) or not verdict:
+            verdict = "off_track"
+        verdict_label = report.get("verdictLabel")
+        if not isinstance(verdict_label, str) or not verdict_label:
+            verdict_label = ""
 
     word_count = _normalize_report_word_count(report.get("wordCount", 0))
 
-    issues = report.get("issues")
-    issue_count = len(issues) if isinstance(issues, list) else 0
+    if public is not None:
+        try:
+            from backend import engine  # noqa: PLC0415
+
+            issue_count = len(engine._v16_issues(report))
+        except Exception:
+            issue_count = sum(
+                1 for issue in (report.get("issues") or [])
+                if isinstance(issue, dict)
+                and not re.match(
+                    r"^(?:share_[a-z_]+|sentiment_share|word_repeat_(?:share|count)|polarity_character|polarity_scene)$",
+                    str(issue.get("code") or ""),
+                )
+            )
+    else:
+        issues = report.get("issues")
+        issue_count = len(issues) if isinstance(issues, list) else 0
 
     snapshot = report.get("articleSnapshot")
     if not isinstance(snapshot, str):

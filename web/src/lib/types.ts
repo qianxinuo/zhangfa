@@ -580,6 +580,12 @@ export interface ReportStats {
   nonDialogueChars: number;
 }
 
+/** 旧报告的五级质量分判定（只用于尚无作者工作台的旧存档）。 */
+export type LegacyVerdict = 'excellent' | 'good' | 'needs_work' | 'off_track';
+/** 新报告的作者目标达成度判定，不与旧质量分档位混用。 */
+export type AuthorVerdict = 'author_aligned' | 'author_close' | 'author_apart' | 'author_unset';
+export type Verdict = LegacyVerdict | AuthorVerdict;
+
 export interface Report {
   id: string;
   createdAt: string;
@@ -590,7 +596,7 @@ export interface Report {
   chapterLabel: string;
   articleSnapshot: string;
   score: number;
-  verdict: 'excellent' | 'good' | 'needs_work' | 'off_track';
+  verdict: Verdict;
   verdictLabel: string;
   summary: string;
   wordCount: number;
@@ -780,7 +786,8 @@ export interface ReportSummary {
   title: string;
   chapterLabel: string;
   createdAt: string;
-  score: number;
+  /** 新报告为作者目标达成度；作者尚未启用任何可计算目标时为 null，不当作 0 分。 */
+  score: number | null;
   verdict: Report['verdict'];
   verdictLabel: string;
   wordCount: number;

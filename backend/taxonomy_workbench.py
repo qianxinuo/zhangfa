@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -24,6 +25,15 @@ ELEMENT_LABELS = {
 SCENE_OBJECTS = {"environment", "auditory", "tactile", "olfactory_gustatory", "kinaesthetic"}
 STATUS_RANK = {"off": 0, "pass": 1, "warn": 2, "fail": 3}
 STATUS_LABELS = {"pass": "达标", "warn": "有偏差", "fail": "未达标", "off": "未启用"}
+# 对外公开的判定值必须和内部工作台判定区分开：旧报告的 excellent/good/
+# needs_work/off_track 是旧“文学质量分”的档位，新报告的作者目标达成度
+# 不能复用这些名字，否则历史页、筛选器和报告头会把两套量表混在一起。
+PUBLIC_AUTHOR_VERDICTS = {
+    "good": {"verdict": "author_aligned", "label": "贴近预期", "tone": "success"},
+    "ok": {"verdict": "author_close", "label": "尚有偏差", "tone": "warning"},
+    "low": {"verdict": "author_apart", "label": "偏离预期", "tone": "danger"},
+    None: {"verdict": "author_unset", "label": "未设目标", "tone": "neutral"},
+}
 WB_METHOD = (
     "配比由七维标签投影：引号内文字计为人物对话；引号外按分句命中的七维标签归类——"
     "含 pos_action 计动作，含 pos_modifier/形容词/副词或心智域计情态，"
@@ -55,6 +65,43 @@ def _status(diff: int) -> str:
 def _match_score(diff: int) -> int:
     """偏差 0–2 个点满分，此后每多 1 个点扣 5 分，最低 0。"""
     return max(0, 100 - max(0, abs(int(diff)) - 2) * 5)
+
+
+def public_scoring(workbench: Any) -> dict[str, Any] | None:
+    """把作者工作台结果投影成对外公开的一份权威分数字段。
+
+    只有带 ``kind=author-expectations`` 的工作台才是新报告；旧报告没有这个
+    对象，继续保留它们自己的旧字段。分数字段允许为 None（作者尚未启用任何
+    可计算目标），此时不能把它当 0 分。
+    """
+    if not isinstance(workbench, dict) or workbench.get("kind") != "author-expectations":
+        return None
+    raw = workbench.get("score")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(float(raw)):
+        score: int | None = None
+    else:
+        score = max(0, min(100, int(round(float(raw)))))
+    if score is None:
+        meta = PUBLIC_AUTHOR_VERDICTS[None]
+    elif score >= 85:
+        meta = PUBLIC_AUTHOR_VERDICTS["good"]
+    elif score >= 70:
+        meta = PUBLIC_AUTHOR_VERDICTS["ok"]
+    else:
+        meta = PUBLIC_AUTHOR_VERDICTS["low"]
+    summary = workbench.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        summary = (
+            f"按作者设定的目标衡量：达标 {int(workbench.get('passCount') or 0)}、"
+            f"偏差提醒 {int(workbench.get('warnCount') or 0)}、未达标 {int(workbench.get('failCount') or 0)}。"
+        )
+    return {
+        "score": score,
+        "verdict": meta["verdict"],
+        "verdictLabel": meta["label"],
+        "verdictTone": meta["tone"],
+        "summary": summary,
+    }
 
 
 def _worst(statuses: list[str]) -> str:

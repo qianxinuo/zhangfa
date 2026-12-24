@@ -13,6 +13,8 @@ import type {
   PsycheDimension,
   SceneKind,
   SpeechAct,
+  AuthorVerdict,
+  Verdict,
   WordClass,
 } from './types';
 
@@ -423,19 +425,41 @@ export function polarityLabelOf(entry: Pick<LexiconEntry, 'polarity'>): string {
   return entry.polarity ? POLARITY_MAP[entry.polarity].label : '不标极性';
 }
 
-export const VERDICT_LABELS: Record<'excellent' | 'good' | 'needs_work' | 'off_track', string> = {
+export const VERDICT_LABELS: Record<Verdict, string> = {
+  author_aligned: '贴近预期',
+  author_close: '尚有偏差',
+  author_apart: '偏离预期',
+  author_unset: '未设目标',
   excellent: '优秀',
   good: '良好',
   needs_work: '待打磨',
   off_track: '未达标',
 };
 
-export const VERDICT_TONE: Record<'excellent' | 'good' | 'needs_work' | 'off_track', 'gold' | 'positive' | 'warning' | 'danger'> = {
+export const VERDICT_TONE: Record<
+  Verdict,
+  'gold' | 'positive' | 'warning' | 'danger' | 'success' | 'neutral'
+> = {
+  author_aligned: 'success',
+  author_close: 'warning',
+  author_apart: 'danger',
+  author_unset: 'neutral',
   excellent: 'gold',
   good: 'positive',
   needs_work: 'warning',
   off_track: 'danger',
 };
+
+export const AUTHOR_VERDICTS: AuthorVerdict[] = [
+  'author_aligned',
+  'author_close',
+  'author_apart',
+  'author_unset',
+];
+
+export function isAuthorVerdict(value: unknown): value is AuthorVerdict {
+  return typeof value === 'string' && (AUTHOR_VERDICTS as string[]).includes(value);
+}
 
 export const SEVERITY_META: Record<'error' | 'warning' | 'info', { label: string; tone: 'danger' | 'warning' | 'info' }> = {
   error: { label: '必须处理', tone: 'danger' },

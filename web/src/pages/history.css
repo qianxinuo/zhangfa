@@ -210,16 +210,23 @@
   background: linear-gradient(90deg, #c6a76b, #b18d52);
 }
 
-.history-ledger__seg--good {
+.history-ledger__seg--good,
+.history-ledger__seg--author_aligned {
   background: linear-gradient(90deg, #679181, #4d7967);
 }
 
-.history-ledger__seg--needs_work {
+.history-ledger__seg--needs_work,
+.history-ledger__seg--author_close {
   background: linear-gradient(90deg, #c99a6b, #b77c47);
 }
 
-.history-ledger__seg--off_track {
+.history-ledger__seg--off_track,
+.history-ledger__seg--author_apart {
   background: linear-gradient(90deg, #c96956, #b54a36);
+}
+
+.history-ledger__seg--author_unset {
+  background: linear-gradient(90deg, #b7b0a5, #938b7f);
 }
 
 .history-ledger__legend {
@@ -255,16 +262,23 @@
   background: #b18d52;
 }
 
-.history-ledger__legend-dot--good {
+.history-ledger__legend-dot--good,
+.history-ledger__legend-dot--author_aligned {
   background: #4d7967;
 }
 
-.history-ledger__legend-dot--needs_work {
+.history-ledger__legend-dot--needs_work,
+.history-ledger__legend-dot--author_close {
   background: #b77c47;
 }
 
-.history-ledger__legend-dot--off_track {
+.history-ledger__legend-dot--off_track,
+.history-ledger__legend-dot--author_apart {
   background: #b54a36;
+}
+
+.history-ledger__legend-dot--author_unset {
+  background: #938b7f;
 }
 
 .history-ledger__legend-label {
@@ -583,19 +597,27 @@
   --accent-color: #b18d52;
 }
 
-.history-card--good {
+.history-card--good,
+.history-card--author_aligned {
   --score-color: #4d7967;
   --accent-color: #5d8674;
 }
 
-.history-card--needs_work {
+.history-card--needs_work,
+.history-card--author_close {
   --score-color: #b77c47;
   --accent-color: #be8a59;
 }
 
-.history-card--off_track {
+.history-card--off_track,
+.history-card--author_apart {
   --score-color: #b54a36;
   --accent-color: var(--cinnabar);
+}
+
+.history-card--author_unset {
+  --score-color: #938b7f;
+  --accent-color: #aaa297;
 }
 
 .history-card:hover {
@@ -903,6 +925,20 @@
   letter-spacing: 0.1em;
   color: var(--muted);
   white-space: nowrap;
+}
+
+.history-card__score-label--author {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.history-score--unset .history-score__num {
+  color: var(--muted);
+  font-size: 18px;
+}
+
+.history-score--unset .history-score__bar {
+  display: none;
 }
 
 /* --------------------------------------------------------------------------

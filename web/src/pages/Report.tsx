@@ -136,6 +136,10 @@ type ExportFormat = 'md' | 'json';
 type IssueFilter = 'all' | IssueSeverity;
 
 const VERDICT_COPY: Record<Verdict, { headline: string; ornament: string }> = {
+  author_aligned: { headline: '贴近预期，仍可精修', ornament: '合' },
+  author_close: { headline: '与约定尚有偏差', ornament: '差' },
+  author_apart: { headline: '离你的预期还有距离', ornament: '偏' },
+  author_unset: { headline: '尚未设尺，先立目标', ornament: '空' },
   excellent: { headline: '章法老到，笔力可观', ornament: '优' },
   good: { headline: '骨架已立，尚可精进', ornament: '良' },
   needs_work: { headline: '章法初具，仍需打磨', ornament: '磨' },
@@ -143,6 +147,10 @@ const VERDICT_COPY: Record<Verdict, { headline: string; ornament: string }> = {
 };
 
 const VERDICT_EN: Record<Verdict, string> = {
+  author_aligned: 'ALIGNED WITH YOUR TARGETS',
+  author_close: 'SLIGHTLY OFF YOUR TARGETS',
+  author_apart: 'APART FROM YOUR TARGETS',
+  author_unset: 'NO TARGET SET',
   excellent: 'EXCELLENT',
   good: 'GOOD',
   needs_work: 'NEEDS WORK',
@@ -337,7 +345,16 @@ function stringList(value: unknown): string[] {
 }
 
 function isVerdict(value: unknown): value is Verdict {
-  return value === 'excellent' || value === 'good' || value === 'needs_work' || value === 'off_track';
+  return (
+    value === 'author_aligned' ||
+    value === 'author_close' ||
+    value === 'author_apart' ||
+    value === 'author_unset' ||
+    value === 'excellent' ||
+    value === 'good' ||
+    value === 'needs_work' ||
+    value === 'off_track'
+  );
 }
 
 function isSentiment(value: unknown): value is Sentiment {
@@ -6808,7 +6825,7 @@ function ReportPicker({
                   </span>
                   <span className={cn('report-picker__row-score', `report-picker__row-score--${verdict}`)}>
                     {isOpening && <Spinner label="正在打开报告" size={15} />}
-                    {count(item.score, 0)}
+                    {typeof item.score === 'number' && Number.isFinite(item.score) ? fmtInt(item.score) : '—'}
                   </span>
                   <ChevronRight size={16} className="report-picker__row-chev" aria-hidden="true" />
                 </button>
