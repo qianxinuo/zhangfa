@@ -122,7 +122,7 @@
 
 ### 方式一：Windows 发布包（推荐）
 
-> **v1.6.0 说明**：本版最终重新打包 `release\章法.exe`（SFX，10,269,696 字节，SHA-256 `8BD7FCE66068BCFF9B15F2914C98CDA7961EF6810211A49C4B70852AB01A09D2`）与 `release\章法-pyinstaller.exe`（10,089,422 字节，SHA-256 `2383D5BDD75E06B6B62AC58D53100C00C65804B22E4790852AB85CE576D2AAB9`），并生成 `章法-v1.6.0-win64.zip`（GitHub Release 资产名 `zhangfa-v1.6.0-win64.zip`）；两件均通过 `--version`，SFX 通过健康检查与审校冒烟，完整哈希见根 `SHA256SUMS.txt` 与 [v1.6.0 报告 §5–§7](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#5-验证与发布)。本次治理更新与复核补记随两件 EXE 打包 `taxonomy_registry.json` 与更新后的 `taxonomy_annotations.json`，SFX 真实 HTTP 冒烟 `/api/health`、`/api/bootstrap`、`/api/check`、`/api/export` 全通过。旧 v1.5.0 及更早的发布 zip 保留为历史副本，不含本版七维本体与新词库页。**v1.6.0 是 Taxonomy 2.0 迁移基线：自动初标与语义验收边界见报告 §6。**
+> **v1.6.0 说明**：本版最终重新打包 `release\章法.exe`（SFX，10,270,208 字节，SHA-256 `EB35D5DC97E846EE151DBC35289E95901F83936E736D7B1CBF7B783B28904401`）与 `release\章法-pyinstaller.exe`（10,089,444 字节，SHA-256 `37ED764FED95B5615A7E01F2F09692394C5267F2E292902116011624BF2DFDEA`），并生成 `章法-v1.6.0-win64.zip`（GitHub Release 资产名 `zhangfa-v1.6.0-win64.zip`）；两件均通过 `--version`，SFX 通过健康检查与审校冒烟，完整哈希见根 `SHA256SUMS.txt` 与 [v1.6.0 报告 §5–§7](docs/V1.6.0_TAXONOMY_REBUILD_REPORT.md#5-验证与发布)。本次治理更新、复核补记与报告总览首屏压叠修复随两件 EXE 打包 `taxonomy_registry.json` 与更新后的 `taxonomy_annotations.json`，SFX 真实 HTTP 冒烟 `/api/health`、`/api/bootstrap`、`/api/check`、`/api/export` 全通过。旧 v1.5.0 及更早的发布 zip 保留为历史副本，不含本版七维本体与新词库页。**v1.6.0 是 Taxonomy 2.0 迁移基线：自动初标与语义验收边界见报告 §6。**
 
 **要求**：Windows 10/11 x64；建议安装 Microsoft Edge（找不到时会回退到系统默认浏览器）。
 

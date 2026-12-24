@@ -9901,3 +9901,33 @@
     transition: none;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Taxonomy 2.0 · 总览首屏
+   装饰字沿用纸面水印的浅色墨，不参与正文占位；右侧为水印留出净空，
+   避免导语压到大字上。窄屏收为单栏后不再保留会压住正文的水印。
+   -------------------------------------------------------------------------- */
+
+.report-hero--v16 {
+  --verdict: var(--sage);
+  --verdict-rgb: 71, 110, 93;
+  --hero-ornament-size: clamp(164px, 17vw, 224px);
+}
+
+.report-hero--v16 .report-hero__ornament {
+  font-size: var(--hero-ornament-size);
+}
+
+.report-hero--v16 .report-hero__verdict {
+  padding-right: calc(var(--hero-ornament-size) + 32px);
+}
+
+@media screen and (max-width: 760px) {
+  .report-hero--v16 .report-hero__ornament {
+    display: none;
+  }
+
+  .report-hero--v16 .report-hero__verdict {
+    padding-right: 0;
+  }
+}
